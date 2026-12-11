@@ -1,0 +1,129 @@
+name: Scout KEPCO Candidate Land Zones (Phase 3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_substations:
+        description: '対象変電所名（カンマ区切り）'
+        required: true
+        default: '高槻変電所,富田変電所,草津変電所'
+        type: string
+      enable_vision:
+        description: 'Phase 3-A 高解像度衛星Vision AI判定を実行する'
+        required: false
+        default: true
+        type: boolean
+      force_refresh_vision:
+        description: 'Vision AIキャッシュを無視して再判定する'
+        required: false
+        default: false
+        type: boolean
+      vision_model:
+        description: 'Geminiモデル指定（空なら自動選択）'
+        required: false
+        default: ''
+        type: string
+      batch_size:
+        description: '途中コミットする小バッチ単位（何変電所ごとに保存するか）'
+        required: false
+        default: '4'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  scout-zones:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set cache month key
+        id: cache_key
+        run: echo "month=$(date -u +%Y-%m)" >> $GITHUB_OUTPUT
+
+      - name: Restore Geofabrik OSM PBF cache
+        uses: actions/cache@v4
+        with:
+          path: .osm_cache
+          key: osm-pbf-kansai-${{ steps.cache_key.outputs.month }}-v1
+          restore-keys: |
+            osm-pbf-kansai-
+
+      - name: Ensure Kansai & Chubu PBF exist
+        run: |
+          mkdir -p .osm_cache
+          if [ ! -f .osm_cache/kansai-latest.osm.pbf ]; then
+            curl -L --fail --retry 3 -o .osm_cache/kansai-latest.osm.pbf https://download.geofabrik.de/asia/japan/kansai-latest.osm.pbf
+          fi
+          if [ ! -f .osm_cache/chubu-latest.osm.pbf ]; then
+            curl -L --fail --retry 3 -o .osm_cache/chubu-latest.osm.pbf https://download.geofabrik.de/asia/japan/chubu-latest.osm.pbf
+          fi
+
+      - name: Cache MLIT / GSI tile downloads
+        uses: actions/cache@v4
+        with:
+          path: .scout_zones_cache
+          key: scout-zones-kepco-${{ steps.cache_key.outputs.month }}-${{ github.run_id }}
+          restore-keys: |
+            scout-zones-kepco-${{ steps.cache_key.outputs.month }}-
+            scout-zones-kepco-
+
+      - name: Install GIS dependencies
+        run: pip install requests osmium pillow numpy scipy shapely pyproj rasterio pyogrio pmtiles mapbox-vector-tile
+
+      - name: Run Phase 3 Land Zone Scouting + Vision AI (Chunked Auto-Commit)
+        env:
+          PYTHONUNBUFFERED: "1"
+          MLIT_API_KEY: ${{ secrets.MLIT_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ALL_TARGET_SUBSTATIONS: ${{ inputs.target_substations || '高槻変電所,富田変電所,草津変電所' }}
+          BATCH_SIZE: ${{ inputs.batch_size || '4' }}
+          VISION_SCREEN_ENABLED: ${{ inputs.enable_vision == false && '0' || '1' }}
+          VISION_FORCE_REFRESH: ${{ inputs.force_refresh_vision == true && '1' || '0' }}
+          GEMINI_VISION_MODEL: ${{ inputs.vision_model || '' }}
+          SCOUT_CACHE_DIR: ".scout_zones_cache"
+        run: |
+          git config user.name "gridscout-bot"
+          git config user.email "gridscout-bot@users.noreply.github.com"
+
+          python3 - <<'PY'
+          import os, subprocess, sys
+          from datetime import datetime, timezone, timedelta
+
+          raw = os.environ.get("ALL_TARGET_SUBSTATIONS", "高槻変電所,富田変電所,草津変電所")
+          names = [x.strip() for x in raw.split(",") if x.strip()]
+          try:
+              bs = max(1, int(os.environ.get("BATCH_SIZE", "4") or "4"))
+          except ValueError:
+              bs = 4
+
+          chunks = [names[i:i+bs] for i in range(0, len(names), bs)]
+          jst = timezone(timedelta(hours=9))
+
+          for idx, chunk in enumerate(chunks, 1):
+              chunk_str = ",".join(chunk)
+              print(f"\n========== [CHUNK {idx}/{len(chunks)}] {chunk_str} ==========", flush=True)
+              env = os.environ.copy()
+              env["TARGET_SUBSTATIONS"] = chunk_str
+              res = subprocess.run([sys.executable, "scripts/scout_zones.py"], env=env)
+              if res.returncode != 0:
+                  sys.exit(res.returncode)
+
+              subprocess.run(["git", "add", "data/land_zones/", "data/land_zones_index.json"], check=True)
+              if os.path.exists("data/zone_vision_cache.json"):
+                  subprocess.run(["git", "add", "data/zone_vision_cache.json"], check=True)
+              diff = subprocess.run(["git", "diff", "--cached", "--quiet"])
+              if diff.returncode != 0:
+                  ts = datetime.now(jst).strftime("%Y-%m-%d %H:%M JST")
+                  subprocess.run(["git", "commit", "-m", f"Update KEPCO candidate land zones chunk {idx}/{len(chunks)} ({ts})"], check=True)
+                  subprocess.run(["git", "pull", "--rebase"], check=True)
+                  subprocess.run(["git", "push"], check=True)
+          PY

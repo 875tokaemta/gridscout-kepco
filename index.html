@@ -1,0 +1,639 @@
+<!-- === START: index.html === -->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <title>GridScout 6.6kV KEPCO v1.0 | 関西電力送配電 変電所空き容量・トポロジー空間推計・増強マップ除外・大阪距離圏・ハザード・都市計画・公図</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config={theme:{extend:{colors:{navy:{950:'#070d19',900:'#0f172a',800:'#1e293b'}}}}};</script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+  <script src="https://unpkg.com/protomaps-leaflet@4.0.1/dist/protomaps-leaflet.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;background:#f1f5f9;color:#0f172a}
+    #map{width:100%;height:590px;background:#e2e8f0;z-index:1}
+    .custom-pin{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9999px;font-weight:800;color:#fff;border:2px solid #fff;box-shadow:0 3px 8px rgba(15,23,42,.45);line-height:1}
+    .custom-pin.selected{transform:scale(1.26);box-shadow:0 0 0 4px rgba(15,23,42,.35),0 6px 14px rgba(15,23,42,.6);z-index:1000!important}
+    .land-pin{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9999px;font-weight:900;color:#fff;background:#dc2626;border:2px solid #fff;box-shadow:0 2px 8px rgba(220,38,38,.55);line-height:1}
+    .pref-chip.active{background:#0f172a;color:#fff;border-color:#0f172a}
+    .tag-chk:checked + span{background:#0f172a;color:#fff;border-color:#0f172a}
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ヘッダー -->
+  <header class="bg-navy-900 text-white border-b border-slate-700 sticky top-0 z-50 shadow-md">
+    <div class="max-w-[1680px] mx-auto px-4 h-16 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+        </div>
+        <div class="truncate">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold truncate">GridScout 6.6kV KEPCO — 関西電力送配電 変電所空き容量・空間推計・増強マップ除外・大阪距離圏・ハザード・都市計画・公図</h1>
+            <span id="live-sync-badge" class="hidden xl:inline-block text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60">同期中...</span>
+          </div>
+          <p id="data-meta-line" class="text-[11px] text-slate-400 hidden sm:block truncate">系統空き(M1･M2×確度分離) ＋ 通信/道路(M3) ＋ 工業/平地(M4) ＋ 関電増強マップ除外 ＋ 直下ハザード除外 ＋ 大阪30/60/100km圏 ＋ 都市計画＆公図 ＋ 建設可能ゾーン</p>
+        </div>
+      </div>
+
+      <nav class="flex items-center gap-1 bg-navy-950/80 p-1 rounded-lg border border-slate-800 shrink-0">
+        <button onclick="switchTab('search')" id="nav-search" class="px-2.5 py-1.5 rounded-md text-xs font-bold whitespace-nowrap">1. 探索マップ</button>
+        <button onclick="switchTab('diagnose')" id="nav-diagnose" class="px-2.5 py-1.5 rounded-md text-xs font-bold whitespace-nowrap">2. 詳細検算・+2MW</button>
+        <button onclick="switchTab('feedback')" id="nav-feedback" class="px-2.5 py-1.5 rounded-md text-xs font-bold whitespace-nowrap">3. 相談DB <span id="nav-fb-cnt" class="ml-0.5 px-1.5 py-0.5 rounded-full bg-slate-700 text-[10px]">0</span></button>
+        <button onclick="switchTab('flow')" id="nav-flow" class="px-2.5 py-1.5 rounded-md text-xs font-bold whitespace-nowrap">4. CSV逆算</button>
+      </nav>
+
+      <div class="hidden lg:flex items-center gap-2 shrink-0">
+        <button onclick="reloadLatestJson(true)" class="text-[11px] font-bold px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 transition">最新JSON再取得</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="toast" class="fixed bottom-5 right-5 z-[9999] hidden px-4 py-2.5 rounded-lg shadow-xl text-sm font-semibold border"></div>
+
+  <main class="flex-1 max-w-[1680px] w-full mx-auto p-3 sm:p-4">
+
+    <!-- ==================== 画面1：厳格探索マップ＆ランキング ==================== -->
+    <section id="view-search" class="space-y-4">
+      <div class="bg-slate-900 text-slate-100 rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div id="actual-stats-text" class="flex items-center gap-2 flex-wrap font-medium">データ読込中...</div>
+        <div id="dist-stats-badge" class="text-[11px] font-mono text-emerald-300 font-bold">-</div>
+      </div>
+
+      <!-- フィルタパネル -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-4 py-2.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <span class="text-xs sm:text-sm font-bold">関西電力送配電 変電所スクリーニング</span>
+            <div class="inline-flex rounded-lg bg-navy-950 p-0.5 border border-slate-700 text-[11px]">
+              <button type="button" id="mode-btn-total" onclick="setScoreMode('total')" class="px-2.5 py-1 rounded-md font-extrabold bg-emerald-600 text-white">🏆 総合順 (M1〜M4)</button>
+              <button type="button" id="mode-btn-grid" onclick="setScoreMode('grid')" class="px-2.5 py-1 rounded-md font-bold text-slate-300 hover:text-white">⚡ 純粋系統空き順 (M1〜M2)</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+            <button onclick="applyPreset('s_rank')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 font-bold">🏆 審査済S(80+)</button>
+            <button onclick="applyPreset('non_line')" class="px-2.5 py-1 rounded bg-green-600 hover:bg-green-500 font-bold">🟩 非線引き有望</button>
+            <button onclick="applyPreset('ind_zone')" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 font-bold">🏭 工業系/周辺工業</button>
+            <button onclick="applyPreset('high_conf')" class="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-500 font-bold">🟢 確度高のみ</button>
+            <button onclick="applyPreset('kv77')" class="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 font-bold">⚡ 77/6.6kV主力</button>
+            <button onclick="applyPreset('reverse_gem')" class="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 font-bold">⚡ 逆張り穴場</button>
+            <button onclick="applyPreset('sleeping')" class="px-2.5 py-1 rounded bg-purple-700 hover:bg-purple-600 font-bold">💤 眠れる容量</button>
+            <button onclick="applyPreset('kansaifocus')" class="px-2.5 py-1 rounded bg-teal-700 hover:bg-teal-600 font-semibold">🛡 郊外重点</button>
+            <button onclick="applyPreset('all')" class="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 font-semibold">リセット</button>
+          </div>
+        </div>
+
+        <div class="p-4 space-y-3">
+          <!-- 大阪（大阪駅）からの距離圏チェック（30km → 60km → 100km） -->
+          <div class="bg-sky-50 border-2 border-sky-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-extrabold text-sky-950 flex items-center gap-1">
+                <span>🏯 大阪（大阪駅）からの距離圏</span>
+              </span>
+              <div class="inline-flex items-center gap-1 flex-wrap text-[11px]">
+                <button type="button" id="tok-q-30" onclick="selectOriginRadius(30)" class="px-2.5 py-1 rounded-lg border font-extrabold transition bg-white text-sky-900 border-sky-300 hover:bg-sky-100">30km圏内</button>
+                <button type="button" id="tok-q-60" onclick="selectOriginRadius(60)" class="px-2.5 py-1 rounded-lg border font-extrabold transition bg-white text-sky-900 border-sky-300 hover:bg-sky-100">60km圏内</button>
+                <button type="button" id="tok-q-100" onclick="selectOriginRadius(100)" class="px-2.5 py-1 rounded-lg border font-extrabold transition bg-white text-sky-900 border-sky-300 hover:bg-sky-100">100km圏内</button>
+                <button type="button" id="tok-q-all" onclick="selectOriginRadius(0)" class="px-2.5 py-1 rounded-lg border font-extrabold transition bg-sky-700 text-white border-sky-700">全域</button>
+              </div>
+            </div>
+            <div id="tokyo-band-checks" class="flex items-center gap-1.5 flex-wrap text-xs"></div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-bold text-navy-900">対象 府県エリア（2府4県＋越境3県・クリックで切替）</label>
+              <div class="flex items-center gap-2 text-[11px]">
+                <button type="button" onclick="selectFocusPrefs()" class="text-teal-700 hover:underline font-bold">🛡 重点郊外(滋賀･京都･奈良･兵庫)</button>
+                <span class="text-slate-300">|</span>
+                <button type="button" onclick="selectAllPrefs(true)" class="text-blue-600 hover:underline font-semibold">すべて選択</button>
+                <span class="text-slate-300">|</span>
+                <button type="button" onclick="selectAllPrefs(false)" class="text-slate-500 hover:underline">選択解除</button>
+              </div>
+            </div>
+            <div id="pref-selector-grid" class="flex flex-wrap gap-1.5"></div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div class="lg:col-span-4 bg-emerald-50 border-2 border-emerald-300 rounded-xl p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label class="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                  <span id="score-mode-badge" class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px]">総合BN(M1〜M4)</span>
+                  <span>下限スコア</span>
+                </label>
+                <div class="flex items-center gap-1">
+                  <input id="q-min-score" type="number" min="0" max="100" value="60" oninput="syncScoreSlider(this.value);executeSearch(false)" class="w-16 px-2 py-1 rounded-lg border-2 border-emerald-500 bg-white text-center font-mono text-sm font-black text-emerald-900" />
+                  <span class="text-xs font-extrabold text-emerald-900">点+</span>
+                </div>
+              </div>
+              <input id="q-min-score-slider" type="range" min="0" max="90" step="5" value="60" oninput="syncScoreInput(this.value);executeSearch(false)" class="w-full accent-emerald-600 cursor-pointer" />
+              <div class="flex items-center justify-between gap-1 flex-wrap text-[11px]">
+                <button type="button" onclick="setMinScore(0)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">全件(0+)</button>
+                <button type="button" onclick="setMinScore(60)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">B+(60+)</button>
+                <button type="button" onclick="setMinScore(70)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">A+(70+)</button>
+                <button type="button" onclick="setMinScore(80)" class="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-500 font-bold">S(80+精鋭)</button>
+              </div>
+            </div>
+
+            <div class="lg:col-span-4 bg-indigo-50 border-2 border-indigo-200 rounded-xl p-3 space-y-2 text-xs">
+              <div class="flex items-center justify-between flex-wrap gap-1">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-red-50 px-2 py-1 rounded border-2 border-red-400 font-extrabold text-red-900 text-[11px] w-full">
+                  <input id="q-exclude-bess-large" type="checkbox" checked onchange="executeSearch(false)" class="accent-red-600" />
+                  <span>🔴 関電公式「大規模増強要(4〜10年+)」除外</span>
+                  <span class="ml-auto text-[10px] font-bold text-red-700">※点数外・独立フィルタ</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-amber-50 px-2 py-1 rounded border border-amber-400 font-bold text-amber-900 text-[11px] w-full">
+                  <input id="q-exclude-bess-delay" type="checkbox" onchange="executeSearch(false)" class="accent-amber-600" />
+                  <span>🟠 関電公式「後年度接続懸念」エリアも除外</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-rose-50 px-2 py-1 rounded border-2 border-rose-400 font-extrabold text-rose-900 text-[11px] w-full">
+                  <input id="q-exclude-direct-hazard" type="checkbox" checked onchange="executeSearch(false)" class="accent-rose-600" />
+                  <span>🌊 変電所直下ハザード自動除外（洪水･土砂･津波）</span>
+                  <span class="ml-auto text-[10px] font-bold text-rose-700">※周囲浸水のみ残す</span>
+                </label>
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none bg-white px-2 py-1 rounded border border-indigo-300 font-bold text-indigo-900 text-[11px]">
+                  <input id="q-reverse-gem" type="checkbox" onchange="executeSearch(false)" class="accent-indigo-600" />
+                  <span>⚡逆張り穴場(発電空≤3 &amp; 空き≥10MW)</span>
+                </label>
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none bg-white px-2 py-1 rounded border border-purple-300 font-bold text-purple-900 text-[11px]">
+                  <input id="q-sleeping-only" type="checkbox" onchange="executeSearch(false)" class="accent-purple-600" />
+                  <span>💤眠れる容量のみ</span>
+                </label>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label class="block text-[10px] font-bold text-indigo-900 mb-0.5">都市計画4分類 (XKT001)</label>
+                  <select id="q-urbanplan" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-indigo-300 bg-white font-bold">
+                    <option value="all" selected>すべて</option>
+                    <option value="non_line">🟩 非線引きのみ</option>
+                    <option value="exclude_control">🚫 調整区域を除外</option>
+                    <option value="non_line_outside">🟩⬜ 非線引き＋区域外</option>
+                    <option value="urbanization_area">🟦 市街化区域のみ</option>
+                    <option value="control_area">🟥 調整区域のみ</option>
+                    <option value="outside_area">⬜ 区域外のみ</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-indigo-900 mb-0.5">用途地域 (XKT002)</label>
+                  <select id="q-zoning" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-indigo-300 bg-white font-bold">
+                    <option value="all" selected>すべて</option>
+                    <option value="ind_or_nearby">🏭 直下or周辺1.6kmに工業系</option>
+                    <option value="ind">🏭 直下が工業系(準工/工業/工専)</option>
+                    <option value="ind_white">🏭🌿 工業系 ＋ 白地(指定無)</option>
+                    <option value="exclude_res">🚫 住居系(一種住居〜低層)を除外</option>
+                    <option value="white">🌿 白地(用途指定なし)のみ</option>
+                    <option value="res_all">🏠 住居系のみ</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-4 bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">座標確度</label>
+                  <select id="q-coordacc" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-slate-300 bg-white font-semibold">
+                    <option value="exact_only" selected>確定(審査済)</option>
+                    <option value="all">すべて</option>
+                    <option value="unverified_only">未審査のみ</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">M2確度(独立)</label>
+                  <select id="q-m2status" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-slate-300 bg-white font-semibold">
+                    <option value="all" selected>確度:すべて</option>
+                    <option value="high_conf">🟢確度高(実測+上限保証)</option>
+                    <option value="dedicated_line">🟢専用引込線実測のみ</option>
+                    <option value="upper_bounded">🟢上限保証のみ</option>
+                    <option value="has_hourly">🟢🟡8,760h紐付済すべて</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">並び替え</label>
+                  <select id="q-sort" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-slate-300 bg-white font-semibold">
+                    <option value="active_bn" selected>選択中モード順</option>
+                    <option value="tokyo_asc">🏯 大阪から近い順</option>
+                    <option value="margin">厳格空きMW 降順</option>
+                    <option value="sim_min">+2MW最小残余 降順</option>
+                    <option value="gen_asc">発電空 少ない順</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid grid-cols-12 gap-2">
+                <div class="col-span-4">
+                  <select id="q-bank" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-slate-300 bg-white font-semibold">
+                    <option value="any" selected>バンク:不問</option>
+                    <option value="2plus">2B以上</option>
+                    <option value="3plus">3B以上</option>
+                  </select>
+                </div>
+                <div class="col-span-4">
+                  <select id="q-voltage" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-slate-300 bg-white font-semibold">
+                    <option value="all" selected>電圧:すべて</option>
+                    <option value="77/6.6kV">77/6.6kV(主力)</option>
+                    <option value="33/6.6kV">33/6.6kV</option>
+                    <option value="22/6.6kV">22/6.6kV</option>
+                  </select>
+                </div>
+                <div class="col-span-4">
+                  <select id="q-seismic" onchange="executeSearch(false)" class="w-full px-1.5 py-1.5 rounded border border-slate-300 bg-white font-semibold">
+                    <option value="all" selected>地震:全表示</option>
+                    <option value="exclude_high">和歌山･三重除</option>
+                    <option value="inland_safe">安全内陸</option>
+                  </select>
+                </div>
+              </div>
+              <input id="q-keyword" type="text" oninput="executeSearch(false)" placeholder="変電所名・変電所No(例:北J)・市区町村・トポロジー経路・用途地域で検索..." class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+            <div id="search-summary-status" class="text-xs font-semibold text-navy-900">読込中...</div>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="exportFilteredCSV()" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">抽出結果をCSV出力</button>
+              <button type="button" onclick="executeSearch(true)" class="px-5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm">検索更新</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- マップ ＋ 変電所ランキング -->
+      <div id="results-anchor" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-7 xl:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <div class="px-3.5 py-2.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-bold">関西電力送配電 配電用変電所マップ</span>
+              <span id="map-hit-badge" class="text-[11px] bg-emerald-600 font-bold px-2 py-0.5 rounded-full">0件</span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="btn-toggle-zones" onclick="toggleLandZonesOverlay()" class="text-[11px] px-2.5 py-1 rounded bg-lime-600 hover:bg-lime-500 border border-lime-400 font-bold text-white">🟩 建設可能ゾーン: ON</button>
+              <button type="button" id="btn-zone-outline" onclick="toggleZoneFillMode()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">🔲 ゾーン: 薄塗り</button>
+              <button type="button" id="btn-toggle-exclude-map" onclick="toggleExcludeMapOverlay()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">🔍 除外理由: OFF</button>
+              <button type="button" id="btn-toggle-zoning-poly" onclick="toggleZoningPolyOverlay()" class="text-[11px] px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 border border-indigo-400 font-bold text-white">🏭 用途地域: ON</button>
+              <button type="button" id="btn-toggle-urban-poly" onclick="toggleUrbanPolyOverlay()" class="text-[11px] px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 font-bold text-white">🗺 都計4分類: ON</button>
+              <button type="button" id="btn-toggle-kozu" onclick="toggleKozuLayer()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">📜 公図(筆界): OFF</button>
+              <button type="button" id="btn-hazard-flood" onclick="toggleHazardLayer('flood')" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">🌊 洪水: OFF</button>
+              <button type="button" id="btn-hazard-landslide" onclick="toggleHazardLayer('landslide')" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">⛰ 土砂: OFF</button>
+              <button type="button" id="btn-hazard-tsunami" onclick="toggleHazardLayer('tsunami')" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">🌊 津波: OFF</button>
+              <button type="button" id="btn-toggle-tokyo-rings" onclick="toggleTokyoRings()" class="text-[11px] px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 border border-sky-400 font-bold text-white">⭕ 大阪円: ON</button>
+              <button type="button" id="btn-pin-color-mode" onclick="togglePinColorMode()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-white">🎨 ピン: ランク</button>
+              <button type="button" id="btn-base-photo" onclick="toggleQuickPhoto()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold">🛰 航空写真</button>
+              <button type="button" id="btn-toggle-land" onclick="toggleLandPinsOverlay()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300">📍 土地ピン: OFF</button>
+              <button type="button" onclick="fitSearchMarkers()" class="text-[11px] px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">全体</button>
+            </div>
+          </div>
+          <div class="relative">
+            <div id="map"></div>
+            <div class="absolute bottom-3 left-3 z-[400] bg-white/95 border border-slate-300 rounded-lg shadow-md p-2 text-[11px] space-y-1 max-w-[94%]">
+              <div class="flex items-center gap-2 flex-wrap font-bold">
+                <span class="text-[10px] text-slate-500">ランク:</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>S(80+)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block"></span>A(70-79)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>B(60-69)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-slate-400 inline-block"></span>C(&lt;60)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-red-600 inline-block"></span>直下ハザードNG</span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap font-bold border-t border-slate-200 pt-1">
+                <span class="text-[10px] text-slate-500">都計4分類:</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#10b981"></span>非線引き</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#2563eb"></span>市街化</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#ef4444"></span>調整区域(NG)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#64748b"></span>区域外</span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap font-bold border-t border-slate-200 pt-1">
+                <span class="text-[10px] text-slate-500">用途地域:</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#4f46e5"></span>工業系(本命)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#d97706"></span>商業系</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#ec4899"></span>住居系(回避)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#9f1239"></span>低層住(不可)</span>
+              </div>
+              <div id="zones-legend-row" class="flex items-center gap-2 flex-wrap font-bold border-t border-slate-200 pt-1">
+                <span class="text-[10px] text-lime-700">建設可能ゾーン(Phase3):</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block border border-green-700" style="background:rgba(34,197,94,0.35)"></span>非農地(雑種･更地)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block border border-yellow-600" style="background:rgba(234,179,8,0.35)"></span>白地農地(畑･田)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block border border-orange-600" style="background:rgba(249,115,22,0.35)"></span>青地際要確認</span>
+                <span class="flex items-center gap-1"><span class="w-3 h-2 inline-block border border-dashed border-slate-900" style="background:rgba(250,204,21,0.35)"></span>想定DC配置枠</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block border border-dashed border-rose-600" style="background:rgba(244,63,94,0.18)"></span>AI除外ノイズ</span>
+              </div>
+              <div id="exclude-legend-row" class="hidden flex items-center gap-2 flex-wrap font-bold border-t border-slate-200 pt-1">
+                <span class="text-[10px] text-fuchsia-700">除外理由マップ:</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(219,39,119,0.75)"></span>調整/住居系</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(239,68,68,0.8)"></span>ハザード</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(217,119,6,0.78)"></span>青地農地</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(147,51,234,0.75)"></span>急斜面</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(21,128,61,0.75)"></span>樹林NDVI</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(71,85,105,0.78)"></span>建物･施設･道</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:rgba(14,165,233,0.55)"></span>接道外/幅不足</span>
+              </div>
+              <div id="kozu-legend-row" class="hidden flex items-center gap-2 flex-wrap font-bold border-t border-slate-200 pt-1">
+                <span class="text-[10px] text-red-700">公図(AMX):</span>
+                <span class="flex items-center gap-1"><span class="w-3 h-0.5 inline-block" style="background:#dc2626"></span>筆界線(ズーム14+) / 地番(ズーム16+) ※公共座標整備エリアのみ表示</span>
+              </div>
+              <div id="hazard-legend-row" class="hidden flex items-center gap-2 flex-wrap font-bold border-t border-slate-200 pt-1">
+                <span class="text-[10px] text-rose-700">ハザード:</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block border border-slate-300" style="background:#f7f5a9"></span>浸水&lt;0.5m</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#ffd8c0"></span>0.5〜3m</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#ffb7b7"></span>3〜5m</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#ff9191"></span>5〜10m+</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#edd86f"></span>土砂(警戒)</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#c4281c"></span>土砂(特別)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 xl:col-span-5 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col" style="height:638px;">
+          <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div>
+              <h2 id="ranking-title" class="text-sm font-bold text-navy-900">変電所ランキング（総合順 M1〜M4）</h2>
+              <p id="ranking-subtitle" class="text-[11px] text-slate-500">クリックで地図フォーカス＆都市計画・用途地域・建設可能ゾーンを表示</p>
+            </div>
+          </div>
+          <div id="ranking-list" class="flex-1 overflow-y-auto p-2.5 space-y-2"></div>
+        </div>
+      </div>
+
+      <!-- 引き算GIS 建設可能ゾーン検品ドック（解析済変電所を選択時に自動表示） -->
+      <div id="zone-inspect-dock" class="hidden bg-white rounded-xl border-2 border-emerald-600 shadow-sm overflow-hidden"></div>
+
+      <div id="quick-inspect-dock" class="bg-white rounded-xl border-2 border-slate-300 shadow-sm overflow-hidden"></div>
+    </section>
+
+    <!-- ==================== 画面2：変電所詳細検算・+2MWグラフ ==================== -->
+    <section id="view-diagnose" class="hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <label class="text-xs font-bold text-slate-500">検算対象:</label>
+          <select id="diag-selector" onchange="selectSubstationFromDropdown(this.value)" class="text-sm font-bold text-navy-900 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 min-w-[290px]"></select>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button onclick="openGoogleMapsForCurrent()" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white">🗺 Googleマップで開く</button>
+          <button onclick="openChibanForCurrent()" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white">📜 全国地番マップ</button>
+          <button id="btn-copy-override" onclick="copyCoordOverrideKey()" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white">📋 座標補正キーコピー</button>
+          <button onclick="copyInquiryMemo()" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white">✉ 関西電力送配電事前相談メモ</button>
+          <button onclick="openFeedbackForCurrent()" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white">📝 相談結果を記録</button>
+          <button onclick="switchTab('search')" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-navy-900 text-white">一覧へ戻る</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+          <div class="flex items-start justify-between gap-3 border-b pb-3">
+            <div class="min-w-0">
+              <div id="diag-badges-top" class="flex flex-wrap gap-1.5 mb-1.5 text-[10px]"></div>
+              <h2 id="diag-sub-name" class="text-lg font-black text-navy-900 truncate">-</h2>
+              <div id="diag-sub-meta" class="text-xs text-slate-600 mt-0.5">-</div>
+            </div>
+            <div id="diag-rank-box" class="px-4 py-2 rounded-2xl text-white text-center shadow-md shrink-0">
+              <div id="diag-rank-caption" class="text-[10px] font-bold">総合ランク</div>
+              <div id="diag-rank-letter" class="text-3xl font-black leading-none">-</div>
+              <div id="diag-bn-num" class="text-xs font-mono font-bold mt-0.5">-点</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-slate-900 text-white rounded-lg p-2.5">
+              <div class="text-[10px] text-emerald-300 font-bold">総合評価 (M1〜M4最小)</div>
+              <div id="diag-idx-bn" class="text-2xl font-black font-mono">-</div>
+              <div id="diag-idx-bn-mod" class="text-[10px] text-slate-300">-</div>
+            </div>
+            <div class="bg-blue-50 border border-blue-200 rounded-lg p-2.5">
+              <div class="text-[10px] text-blue-800 font-bold">純粋系統評価 (M1〜M2)</div>
+              <div id="diag-idx-grid-bn" class="text-2xl font-black font-mono text-blue-900">-</div>
+              <div id="diag-idx-grid-mod" class="text-[10px] text-blue-700">-</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <div class="text-[10px] text-slate-500 font-bold">評価済モジュール平均</div>
+              <div id="diag-idx-pot" class="text-2xl font-black font-mono text-navy-900">-</div>
+              <div id="diag-idx-eval-flag" class="text-[10px] text-slate-500">-</div>
+            </div>
+          </div>
+
+          <div id="diag-bn-reason" class="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950">-</div>
+
+          <div>
+            <div class="text-[11px] font-bold text-slate-600 mb-1.5">6モジュール独立評価（M1〜M4足切り対象 / M5任意ボーナス / M6別パイプライン）</div>
+            <div id="diag-six-modules" class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center text-[10px]"></div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <div class="px-4 py-2.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-bold">⚡ 8,760時間「+2.0MW 連続フラット負荷」直接シミュレーション検算</div>
+            <span id="diag-flow-source-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-700">-</span>
+          </div>
+          <div class="p-4 space-y-3 flex-1">
+            <div id="diag-upper-actual-warn" class="hidden p-3 rounded-lg bg-rose-50 border-2 border-rose-400 text-xs text-rose-950 font-bold">
+              ⚠ この変電所は配変単体の8,760h直接実測がなく、上位系統（154kV/66kV等）の参考実測値を表示しています（配変単体の運用容量と直接比較しないでください）。
+            </div>
+
+            <div id="diag-sim2mw-cards" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
+
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs font-extrabold text-navy-900">📊 12ヶ月別 実測負荷カーブ（最大順潮流 / +2MW仮想 / 平均 / 逆潮流）</div>
+                <div id="diag-chart-legend-note" class="text-[10px] text-slate-500">※上側＝需要(順潮流)、下側青棒＝太陽光(逆潮流)</div>
+              </div>
+              <div id="diag-flow-chart-wrap" class="h-64 relative"><canvas id="diagFlowChart"></canvas></div>
+              <div id="diag-flow-empty" class="hidden py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+                8,760h実測データが未整備のため月別グラフはありません。予想潮流CSVの保守推計（M2上限45点）が適用されています。
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 py-2.5 bg-slate-800 text-white text-xs font-bold">🔍 社内検算用 根拠トレース（M1〜M4配点内訳・変電所ハザード・都市計画＆用途地域・上位正式設備名）</div>
+          <div class="p-4 space-y-4 text-xs">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <div class="font-extrabold text-navy-900 border-b pb-1">M1（一次系統・供給余力）配点内訳</div>
+                <div id="diag-m1-breakdown" class="space-y-1 font-mono text-[11px]"></div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <div class="font-extrabold text-navy-900 border-b pb-1">M2（8,760h実潮流・逆張り）配点内訳</div>
+                <div id="diag-m2-breakdown" class="space-y-1 font-mono text-[11px]"></div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <div class="font-extrabold text-navy-900 border-b pb-1">M3（光ファイバ幹線・2ルート道路冗長）内訳</div>
+                <div id="diag-m3-breakdown" class="space-y-1 font-mono text-[11px]"></div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <div class="font-extrabold text-navy-900 border-b pb-1">M4（工業集積・平地・地方市街地回避）内訳</div>
+                <div id="diag-m4-breakdown" class="space-y-1 font-mono text-[11px]"></div>
+              </div>
+            </div>
+
+            <div id="diag-trace-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div class="font-bold text-slate-600 mb-1">公式取得根拠メモ（officialMemo）</div>
+              <div id="diag-official-memo" class="font-mono text-[11px] text-slate-800 break-all">-</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 space-y-4">
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-4 py-2.5 bg-navy-900 text-white flex items-center justify-between">
+              <h3 class="text-xs font-bold">✉ 関西電力送配電 事前相談メモ（自動整形）</h3>
+              <button onclick="copyInquiryMemo()" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-[11px] font-bold">コピー</button>
+            </div>
+            <div class="p-3">
+              <textarea id="inquiry-output" rows="12" class="w-full p-2.5 rounded-lg border border-slate-300 bg-slate-50 font-mono text-[11px]"></textarea>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold text-navy-900">📝 この変電所の事前相談履歴</h3>
+              <button onclick="openFeedbackForCurrent()" class="text-[11px] font-bold px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white">＋ 新規記録</button>
+            </div>
+            <div id="diag-sub-fb-list" class="space-y-1.5 text-xs text-slate-600">記録なし</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 画面3：事前相談フィードバック学習DB ==================== -->
+    <section id="view-feedback" class="hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-4 py-3 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">📝 関西電力送配電 事前相談フィードバック学習DB（モデル精度検証＆真因蓄積）</h2>
+            <p class="text-[11px] text-slate-300">相談時点の (総合BN / 系統BN / M1〜M4 / 厳格空き / モデル版) を自動スナップショット保存し、回答結果とNG真因を蓄積します</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap text-xs">
+            <button onclick="exportFeedbackJSON()" class="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 font-bold">JSON出力</button>
+            <label class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-bold cursor-pointer">
+              JSON取込
+              <input type="file" accept=".json" onchange="importFeedbackJSON(event)" class="hidden" />
+            </label>
+            <button onclick="exportFeedbackCSV()" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 font-bold">CSV出力</button>
+          </div>
+        </div>
+
+        <div class="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div class="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between border-b pb-2">
+              <h3 id="fb-form-title" class="font-extrabold text-sm text-navy-900">新規 事前相談結果の記録</h3>
+              <button type="button" onclick="resetFeedbackForm()" class="text-[11px] text-slate-500 hover:underline">入力クリア</button>
+            </div>
+            <input type="hidden" id="fb-edit-id" value="" />
+
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">対象変電所（変電所名・都県で絞込選択）</label>
+              <input id="fb-sub-filter" type="text" oninput="populateFeedbackSubSelect()" placeholder="絞込（例：千本桜、世良田、荒砥...）" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white mb-1.5" />
+              <select id="fb-sub-select" onchange="updateFeedbackSnapshotPreview()" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-bold"></select>
+            </div>
+
+            <div id="fb-snapshot-preview" class="p-2.5 rounded-lg bg-white border border-emerald-300 text-[11px] font-mono text-emerald-950">
+              自動スナップショット：変電所を選択してください
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block font-bold text-slate-700 mb-1">相談日</label><input id="fb-date" type="date" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono" /></div>
+              <div><label class="block font-bold text-slate-700 mb-1">申込容量 (kW)</label><input id="fb-kw" type="number" value="1990" min="100" max="5000" step="10" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono font-bold" /></div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">結果ステータス</label>
+                <select id="fb-status" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-bold">
+                  <option value="連系可">連系可</option>
+                  <option value="条件付可">条件付可</option>
+                  <option value="不可">不可</option>
+                  <option value="検討中" selected>検討中</option>
+                </select>
+              </div>
+              <div><label class="block font-bold text-slate-700 mb-1">実道路距離 (m / 任意)</label><input id="fb-road-m" type="number" placeholder="例: 850" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono" /></div>
+              <div><label class="block font-bold text-slate-700 mb-1">概算工事費負担金 (万円)</label><input id="fb-cost" type="number" placeholder="例: 3500" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono" /></div>
+              <div><label class="block font-bold text-slate-700 mb-1">提示工期 (ヶ月)</label><input id="fb-months" type="number" placeholder="例: 14" class="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono" /></div>
+            </div>
+
+            <div>
+              <label class="block font-bold text-slate-700 mb-1.5">ボトルネック・NG真因タグ（複数選択可）</label>
+              <div id="fb-tags-box" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">相談メモ・関電回答詳細</label>
+              <textarea id="fb-memo" rows="3" placeholder="例：バンク空きあり、6.6kV専用線1回線新設で工期14ヶ月とのこと。" class="w-full p-2 rounded border border-slate-300 bg-white"></textarea>
+            </div>
+
+            <button type="button" onclick="saveFeedbackRecord()" class="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-sm">スナップショット付きで保存</button>
+          </div>
+
+          <div class="lg:col-span-7 space-y-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+              <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5"><div class="text-[10px] font-bold text-emerald-700">連系可</div><div id="fb-cnt-ok" class="text-xl font-black text-emerald-800">0</div></div>
+              <div class="bg-blue-50 border border-blue-200 rounded-lg p-2.5"><div class="text-[10px] font-bold text-blue-700">条件付可</div><div id="fb-cnt-cond" class="text-xl font-black text-blue-800">0</div></div>
+              <div class="bg-rose-50 border border-rose-200 rounded-lg p-2.5"><div class="text-[10px] font-bold text-rose-700">不可</div><div id="fb-cnt-ng" class="text-xl font-black text-rose-800">0</div></div>
+              <div class="bg-amber-50 border border-amber-200 rounded-lg p-2.5"><div class="text-[10px] font-bold text-amber-700">検討中</div><div id="fb-cnt-pend" class="text-xl font-black text-amber-800">0</div></div>
+            </div>
+
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs">
+              <div class="font-bold text-slate-700 mb-1.5">NG・制約真因タグ 集計</div>
+              <div id="fb-tag-summary" class="flex flex-wrap gap-1.5 text-[11px]">データなし</div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="font-bold text-navy-900">保存済み 事前相談ログ</div>
+              <select id="fb-filter-status" onchange="renderFeedbackView()" class="px-2.5 py-1 rounded border border-slate-300 bg-white font-semibold">
+                <option value="all">すべて表示</option>
+                <option value="連系可">連系可</option>
+                <option value="条件付可">条件付可</option>
+                <option value="不可">不可</option>
+                <option value="検討中">検討中</option>
+              </select>
+            </div>
+
+            <div id="fb-list-container" class="space-y-2 max-h-[540px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 画面4：順潮流実績CSV 手動逆算 ==================== -->
+    <section id="view-flow" class="hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-4 py-3 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">関西電力送配電「実績潮流値 CSV」→ 順潮流空き容量 手動逆算アナライザー</h2>
+            <p class="text-[11px] text-slate-300">個別の実績潮流CSVを貼り付けて年間最大順潮流・実空き容量(MW)を検証できます</p>
+          </div>
+          <button onclick="loadSampleFlowCSV()" class="text-xs px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 font-bold">サンプルCSVで動作確認</button>
+        </div>
+        <div class="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-5 space-y-3">
+            <div class="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-lg border">
+              <div><label class="block font-bold mb-1">運用容量(MW)</label><input id="flow-op-cap" type="number" value="59" class="w-full px-2 py-1 rounded border font-mono font-bold bg-white" /></div>
+              <div><label class="block font-bold mb-1">順潮流符号</label><select id="flow-sign" class="w-full px-2 py-1 rounded border bg-white"><option value="positive">プラス(+)が順潮流</option><option value="negative">マイナス(-)が順潮流</option></select></div>
+            </div>
+            <textarea id="flow-csv-text" rows="8" placeholder="日時,潮流実績(MW)" class="w-full p-2.5 rounded-lg border border-slate-300 font-mono text-xs"></textarea>
+            <button onclick="analyzeFlowCSV()" class="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold">順潮流ピーク・実空き容量を逆算</button>
+          </div>
+          <div class="lg:col-span-7 space-y-3">
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="bg-slate-50 border rounded-lg p-3"><div class="text-[10px] font-bold text-slate-500">年間最大順潮流</div><div id="res-max-forward" class="text-xl font-black font-mono">- MW</div></div>
+              <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-3"><div class="text-[10px] font-bold text-emerald-700">実測ベース順潮流空き</div><div id="res-forward-margin" class="text-xl font-black text-emerald-700 font-mono">- MW</div></div>
+              <div class="bg-slate-50 border rounded-lg p-3"><div class="text-[10px] font-bold text-slate-500">年間最大逆潮流</div><div id="res-max-reverse" class="text-xl font-black text-blue-700 font-mono">- MW</div></div>
+            </div>
+            <div class="bg-white border rounded-xl p-3 h-64"><canvas id="flowChart"></canvas></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="./app.js?v=6.7"></script>
+</body>
+</html>
+<!-- === END: index.html === -->

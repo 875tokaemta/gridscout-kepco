@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+.osm_cache/
+.scout_zones_cache/
+raw_csv/
+raw_kepco/
+*.osm.pbf
+*.tmp
+.env
