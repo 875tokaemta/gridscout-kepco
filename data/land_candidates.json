@@ -1,5 +1,750 @@
 {
-  "version": "v6.0",
-  "updatedAt": "",
-  "substations": []
+  "updatedAt": "2026-12-12 03:45 JST",
+  "scoutVersion": "v6.0",
+  "scannedSubstationsCount": 7,
+  "totalScannedMetaCount": 30,
+  "totalCandidatePins": 9,
+  "byKey": {
+    "和歌山県::湯崎変電所": {
+      "subId": "kepco-和BE-77",
+      "name": "湯崎変電所",
+      "pref": "和歌山県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 72,
+      "subModules": {
+        "m1": 81,
+        "m2": 77,
+        "m3": 92,
+        "m4": 72,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "measured",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 33.67078,
+          "lng": 135.353203,
+          "kind": "non_farm",
+          "roadWidthOk": true,
+          "zoning": "第一種住居地域",
+          "title": "[本命・300坪級約329坪:舗装済み空地・雑種地] コンテナ用330坪枠 [非農地・農地台帳外] [実道1229m]",
+          "detailName": "実道路1229m(直線643m) / M6:71(横断リスクなし) / 最終BN:71 / 公図未整備域(空きブロック) / コンテナ小型300坪級 / 第一種住居地域(住居近接注意) / 幅員5.5m以上(大型進入○) / 非農地(筆ポリゴン重複0%) / 道路48m / 建物500m / 傾斜3.9° / ハザード外 / AI所見: 赤枠内は舗装された平坦な空地であり、農地データ外の非農地として大型車の進入・データセンター建設に非常に適している",
+          "lotCount": 0,
+          "sqm": 1089,
+          "tsubo": 329,
+          "distKm": 0.64,
+          "roadDistKm": 1.23,
+          "nearestBldgM": 500,
+          "nearestRoadM": 48,
+          "elevM": 103.0,
+          "slopeDeg": 3.9,
+          "powerNear": false,
+          "score": 73,
+          "modules": {
+            "m1": 81,
+            "m2": 77,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 71
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 71,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 実道路1.23km制約",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 643,
+            "roadDistM": 1229,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "舗装済み空地・雑種地",
+          "aiReason": "赤枠内は舗装された平坦な空地であり、農地データ外の非農地として大型車の進入・データセンター建設に非常に適している",
+          "tier": "primary"
+        },
+        {
+          "lat": 33.669612,
+          "lng": 135.353904,
+          "kind": "non_farm",
+          "roadWidthOk": true,
+          "zoning": "第一種住居地域",
+          "title": "[AI承認:草地・雑種地] 空き平地900坪枠 [非農地・農地台帳外] [実道1380m]",
+          "detailName": "実道路1380m(直線788m) / M6:62(横断リスクなし) / 最終BN:62 / 公図未整備域(空きブロック) / 標準900坪級 / 第一種住居地域(住居近接注意) / 幅員5.5m以上(大型進入○) / 非農地(筆ポリゴン重複0%) / 道路53m / 建物142m / 傾斜2.1° / ハザード外 / AI所見: 赤枠内は平坦な草地・空き地であり、農地データ外の非農地かつ前面道路からのアクセスも良好で開発可能",
+          "lotCount": 0,
+          "sqm": 3025,
+          "tsubo": 915,
+          "distKm": 0.79,
+          "roadDistKm": 1.38,
+          "nearestBldgM": 142,
+          "nearestRoadM": 53,
+          "elevM": 103.2,
+          "slopeDeg": 2.1,
+          "powerNear": false,
+          "score": 80,
+          "modules": {
+            "m1": 81,
+            "m2": 77,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 62
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 62,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 実道路1.38km制約",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 788,
+            "roadDistM": 1380,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "草地・雑種地",
+          "aiReason": "赤枠内は平坦な草地・空き地であり、農地データ外の非農地かつ前面道路からのアクセスも良好で開発可能",
+          "tier": "primary"
+        },
+        {
+          "lat": 33.670196,
+          "lng": 135.355308,
+          "kind": "non_farm",
+          "roadWidthOk": true,
+          "zoning": "第一種住居地域",
+          "title": "[AI承認:草地・空き平地] 空き平地900坪枠 [非農地・農地台帳外] [実道1424m]",
+          "detailName": "実道路1424m(直線795m) / M6:60(横断リスクなし) / 最終BN:60 / 公図未整備域(空きブロック) / 標準900坪級 / 第一種住居地域(住居近接注意) / 幅員5.5m以上(大型進入○) / 非農地(筆ポリゴン重複0%) / 道路81m / 建物500m / 傾斜5.0° / ハザード外 / AI所見: 赤枠内はまとまった平坦な草地・空き地であり、農地データ外の非農地としてコンテナ型データセンターの設置に適している",
+          "lotCount": 0,
+          "sqm": 3025,
+          "tsubo": 915,
+          "distKm": 0.79,
+          "roadDistKm": 1.42,
+          "nearestBldgM": 500,
+          "nearestRoadM": 81,
+          "elevM": 100.4,
+          "slopeDeg": 5.0,
+          "powerNear": false,
+          "score": 72,
+          "modules": {
+            "m1": 81,
+            "m2": 77,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 60
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 60,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 実道路1.42km制約",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 795,
+            "roadDistM": 1424,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "草地・空き平地",
+          "aiReason": "赤枠内はまとまった平坦な草地・空き地であり、農地データ外の非農地としてコンテナ型データセンターの設置に適している",
+          "tier": "primary"
+        }
+      ]
+    },
+    "滋賀県::祇王変電所": {
+      "subId": "kepco-滋AQ-77",
+      "name": "祇王変電所",
+      "pref": "滋賀県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 64,
+      "subModules": {
+        "m1": 64,
+        "m2": 76,
+        "m3": 100,
+        "m4": 66,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "spatial_est",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 35.07918,
+          "lng": 136.014159,
+          "kind": "non_farm",
+          "roadWidthOk": true,
+          "zoning": "市街化調整区域",
+          "title": "[AI承認:草地・空き地] 公図単筆(竹ヶ丘2055-1) [非農地・農地台帳外] [実道1430m]",
+          "detailName": "実道路1430m(直線944m) / M6:59(横断リスクなし) / 最終BN:59 / 公図筆確定 / 標準900坪級 / 市街化調整区域(許認可要確認) / 幅員5.5m以上(大型進入○) / 非農地(筆ポリゴン重複0%) / 道路26m / 建物84m / 傾斜0.9° / ハザード外 / AI所見: 建物や白線のない平坦な草地・空き地で、周辺の道路整備状況も良く大型車の進入が容易なため",
+          "lotCount": 1,
+          "sqm": 2957,
+          "tsubo": 895,
+          "distKm": 0.94,
+          "roadDistKm": 1.43,
+          "nearestBldgM": 84,
+          "nearestRoadM": 26,
+          "elevM": 95.6,
+          "slopeDeg": 0.9,
+          "powerNear": false,
+          "score": 93,
+          "modules": {
+            "m1": 64,
+            "m2": 76,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 59
+          },
+          "m2Status": "spatial_est",
+          "finalBottleneckIndex": 59,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 実道路1.43km制約",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 944,
+            "roadDistM": 1430,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "草地・空き地",
+          "aiReason": "建物や白線のない平坦な草地・空き地で、周辺の道路整備状況も良く大型車の進入が容易なため",
+          "tier": "primary"
+        }
+      ]
+    },
+    "滋賀県::水口変電所": {
+      "subId": "kepco-滋BL-77",
+      "name": "水口変電所",
+      "pref": "滋賀県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 54,
+      "subModules": {
+        "m1": 68,
+        "m2": 73,
+        "m3": 100,
+        "m4": 54,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "measured",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 34.962243,
+          "lng": 136.174663,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "市街化調整区域",
+          "title": "[本命・300坪級約329坪:草地・荒地（非農地）] コンテナ用330坪枠 [非農地・農地台帳外] [実道1497m]",
+          "detailName": "実道路1497m(直線1047m) / M6:0(主要河川横断(-25)・無電柱化疑い(-30)) / 最終BN:0 / 公図未整備域(空きブロック) / コンテナ小型300坪級 / 市街化調整区域(許認可要確認) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複0%) / 道路79m / 建物500m / 傾斜0.4° / ハザード外 / AI所見: 農地マップ外の平坦な草地・空き地であり、開発可能性が高い",
+          "lotCount": 0,
+          "sqm": 1089,
+          "tsubo": 329,
+          "distKm": 1.05,
+          "roadDistKm": 1.5,
+          "nearestBldgM": 500,
+          "nearestRoadM": 79,
+          "elevM": 169.2,
+          "slopeDeg": 0.4,
+          "powerNear": false,
+          "score": 67,
+          "modules": {
+            "m1": 68,
+            "m2": 73,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 0
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 0,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 主要河川横断(-25)・無電柱化疑い(-30) / 実道路1.50km",
+          "m6Risks": [
+            "主要河川横断(-25)",
+            "無電柱化疑い(-30)"
+          ],
+          "routeMetrics": {
+            "straightDistM": 1047,
+            "roadDistM": 1497,
+            "crossRiver": true,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": true
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "草地・荒地（非農地）",
+          "aiReason": "農地マップ外の平坦な草地・空き地であり、開発可能性が高い",
+          "tier": "primary"
+        }
+      ]
+    },
+    "兵庫県::国府変電所": {
+      "subId": "kepco-姫I-77",
+      "name": "国府変電所",
+      "pref": "兵庫県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 54,
+      "subModules": {
+        "m1": 54,
+        "m2": 62,
+        "m3": 100,
+        "m4": 78,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "measured",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 35.476764,
+          "lng": 134.772936,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "都市計画区域外/白地",
+          "title": "[参考・林地:山林・雑木林] 公図単筆(日高町水上39) [非農地・農地台帳外] [実道1211m]",
+          "detailName": "【参考・林地(空き地/白地農地0件のため)】実道路1211m(直線930m) / M6:72(横断リスクなし) / 最終BN:54 / 公図筆確定 / 中型500坪級 / 都計外・白地(規制緩) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複0%) / 道路120m / 建物500m / 傾斜4.8° / ハザード外 / AI所見: 赤枠内の半分以上が森林・雑木林で覆われているが、周囲に開発・伐採の余地があり林地フォールバック対象として検討可能",
+          "lotCount": 1,
+          "sqm": 2341,
+          "tsubo": 708,
+          "distKm": 0.93,
+          "roadDistKm": 1.21,
+          "nearestBldgM": 500,
+          "nearestRoadM": 120,
+          "elevM": 72.6,
+          "slopeDeg": 4.8,
+          "powerNear": false,
+          "score": 47,
+          "modules": {
+            "m1": 54,
+            "m2": 62,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 72
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 54,
+          "finalBottleneckModule": "M1",
+          "finalBottleneckReason": "M1(一次系統): 上位系統の兄弟相乗り競合(4件)",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 930,
+            "roadDistM": 1211,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "FOREST",
+          "aiLandType": "山林・雑木林",
+          "aiReason": "赤枠内の半分以上が森林・雑木林で覆われているが、周囲に開発・伐採の余地があり林地フォールバック対象として検討可能",
+          "tier": "near"
+        }
+      ]
+    },
+    "奈良県::榛原変電所": {
+      "subId": "kepco-奈AE-77",
+      "name": "榛原変電所",
+      "pref": "奈良県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 53,
+      "subModules": {
+        "m1": 59,
+        "m2": 69,
+        "m3": 94,
+        "m4": 53,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "spatial_est",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 34.547944,
+          "lng": 135.96164,
+          "kind": "non_farm",
+          "roadWidthOk": true,
+          "zoning": "第一種住居地域",
+          "title": "[AI承認:雑種地・更地] 公図単筆(榛原赤瀬1427) [非農地・農地台帳外] [実道1209m]",
+          "detailName": "実道路1209m(直線1113m) / M6:47(主要河川横断(-25)) / 最終BN:47 / 公図筆確定 / 標準900坪級 / 第一種住居地域(住居近接注意) / 幅員5.5m以上(大型進入○) / 非農地(筆ポリゴン重複0%) / 道路22m / 建物48m / 傾斜1.0° / ハザード外 / AI所見: 建物や白線のない広範な平坦な更地・空き地であり、幅員の十分な道路に面しているため大型車の進入も問題なく本命候補に適しています。",
+          "lotCount": 1,
+          "sqm": 3434,
+          "tsubo": 1039,
+          "distKm": 1.11,
+          "roadDistKm": 1.21,
+          "nearestBldgM": 48,
+          "nearestRoadM": 22,
+          "elevM": 402.2,
+          "slopeDeg": 1.0,
+          "powerNear": false,
+          "score": 90,
+          "modules": {
+            "m1": 59,
+            "m2": 69,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 47
+          },
+          "m2Status": "spatial_est",
+          "finalBottleneckIndex": 47,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 主要河川横断(-25) / 実道路1.21km",
+          "m6Risks": [
+            "主要河川横断(-25)"
+          ],
+          "routeMetrics": {
+            "straightDistM": 1113,
+            "roadDistM": 1209,
+            "crossRiver": true,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "雑種地・更地",
+          "aiReason": "建物や白線のない広範な平坦な更地・空き地であり、幅員の十分な道路に面しているため大型車の進入も問題なく本命候補に適しています。",
+          "tier": "primary"
+        }
+      ]
+    },
+    "和歌山県::湯浅変電所": {
+      "subId": "kepco-和AQ-77",
+      "name": "湯浅変電所",
+      "pref": "和歌山県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 53,
+      "subModules": {
+        "m1": 53,
+        "m2": 55,
+        "m3": 100,
+        "m4": 54,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "measured",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 34.041059,
+          "lng": 135.198591,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "都市計画区域外/白地",
+          "title": "[次点:空き平地・草地] 空き平地900坪枠 [非農地・農地台帳外] [実道1332m]",
+          "detailName": "【惜しい次点候補】実道路1332m(直線907m) / M6:40(主要河川横断(-25)) / 最終BN:40 / 公図未整備域(空きブロック) / 標準900坪級 / 都計外・白地(規制緩) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複0%) / 道路34m / 建物109m / 傾斜1.1° / ハザード外 / AI所見: 赤枠内のおおむね7割以上が平坦な空地・草地で構成されており、一部構造物や影はあるものの次点候補として有望",
+          "lotCount": 0,
+          "sqm": 3025,
+          "tsubo": 915,
+          "distKm": 0.91,
+          "roadDistKm": 1.33,
+          "nearestBldgM": 109,
+          "nearestRoadM": 34,
+          "elevM": 17.1,
+          "slopeDeg": 1.1,
+          "powerNear": true,
+          "score": 71,
+          "modules": {
+            "m1": 53,
+            "m2": 55,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 40
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 40,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 主要河川横断(-25) / 実道路1.33km",
+          "m6Risks": [
+            "主要河川横断(-25)"
+          ],
+          "routeMetrics": {
+            "straightDistM": 907,
+            "roadDistM": 1332,
+            "crossRiver": true,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "NEAR",
+          "aiLandType": "空き平地・草地",
+          "aiReason": "赤枠内のおおむね7割以上が平坦な空地・草地で構成されており、一部構造物や影はあるものの次点候補として有望",
+          "tier": "near"
+        }
+      ]
+    },
+    "兵庫県::沢谷変電所": {
+      "subId": "kepco-神K-77",
+      "name": "沢谷変電所",
+      "pref": "兵庫県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 52,
+      "subModules": {
+        "m1": 52,
+        "m2": 67,
+        "m3": 100,
+        "m4": 80,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "spatial_est",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "candidates": [
+        {
+          "lat": 34.919797,
+          "lng": 135.167017,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "第一種中高層住居専用地域",
+          "title": "[参考・林地:林地・樹木] 公図単筆(学園23) [非農地・農地台帳外] [実道461m]",
+          "detailName": "【参考・林地(空き地/白地農地0件のため)】実道路461m(直線264m) / M6:100(横断リスクなし) / 最終BN:52 / 公図筆確定 / 標準900坪級 / 第一種中高層住居専用地域(住居近接注意) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複0%) / 道路16m / 建物102m / 傾斜5.0° / ハザード外 / AI所見: 赤枠内が樹木や林地で覆われているが、周囲に道路や開けた区画があり伐採・造成による開発検討が可能",
+          "lotCount": 1,
+          "sqm": 4461,
+          "tsubo": 1350,
+          "distKm": 0.26,
+          "roadDistKm": 0.46,
+          "nearestBldgM": 102,
+          "nearestRoadM": 16,
+          "elevM": 193.2,
+          "slopeDeg": 5.0,
+          "powerNear": false,
+          "score": 55,
+          "modules": {
+            "m1": 52,
+            "m2": 67,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 100
+          },
+          "m2Status": "spatial_est",
+          "finalBottleneckIndex": 52,
+          "finalBottleneckModule": "M1",
+          "finalBottleneckReason": "M1(一次系統): 上位系統の兄弟相乗り競合(12件)",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 264,
+            "roadDistM": 461,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "FOREST",
+          "aiLandType": "林地・樹木",
+          "aiReason": "赤枠内が樹木や林地で覆われているが、周囲に道路や開けた区画があり伐採・造成による開発検討が可能",
+          "tier": "near"
+        }
+      ]
+    }
+  },
+  "scannedMeta": {
+    "奈良県::新奈良変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-奈V-77"
+    },
+    "兵庫県::城東変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫BO-77"
+    },
+    "兵庫県::神岡変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫AL-77"
+    },
+    "和歌山県::島変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-和AU-77"
+    },
+    "和歌山県::湯崎変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 3,
+      "subId": "kepco-和BE-77"
+    },
+    "奈良県::野原変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-奈BC-77"
+    },
+    "和歌山県::南港変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-南AY-77"
+    },
+    "京都府::亀岡変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-京AM-77"
+    },
+    "奈良県::北田原変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-奈J-77"
+    },
+    "兵庫県::香住変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫B-77"
+    },
+    "滋賀県::竜王変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-滋AO-77"
+    },
+    "滋賀県::祇王変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 1,
+      "subId": "kepco-滋AQ-77"
+    },
+    "兵庫県::九日市変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫G-77"
+    },
+    "滋賀県::新八幡変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-滋AJ-77"
+    },
+    "京都府::淀変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-京CJ-77"
+    },
+    "滋賀県::水口変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 1,
+      "subId": "kepco-滋BL-77"
+    },
+    "兵庫県::国府変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 1,
+      "subId": "kepco-姫I-77"
+    },
+    "兵庫県::魚住変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-神DS-77"
+    },
+    "滋賀県::膳所変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-滋BH-77"
+    },
+    "兵庫県::別府変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫CN-77"
+    },
+    "京都府::深草変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-京CX-77"
+    },
+    "京都府::稲荷変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-京CW-77"
+    },
+    "兵庫県::立花変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-神AR-77"
+    },
+    "兵庫県::潮江変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-神AO-77"
+    },
+    "和歌山県::紀三井寺変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-和AG-77"
+    },
+    "奈良県::榛原変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 1,
+      "subId": "kepco-奈AE-77"
+    },
+    "和歌山県::湯浅変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 1,
+      "subId": "kepco-和AQ-77"
+    },
+    "大阪府::山田変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-北T-77"
+    },
+    "兵庫県::沢谷変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 1,
+      "subId": "kepco-神K-77"
+    },
+    "大阪府::西三国変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-12 03:45 JST",
+      "pinCount": 0,
+      "subId": "kepco-北CU-77"
+    }
+  }
 }
