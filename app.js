@@ -1618,7 +1618,7 @@ function renderDiagFlowChart(s) {
   document.getElementById('diag-flow-empty').classList.toggle('hidden', hasMonthly);
   if (diagFlowChart) { diagFlowChart.destroy(); diagFlowChart = null; }
   if (!hasMonthly) return;
-  const isDirect = s.dataConfidence === 'direct_actual';
+  const isDirect = ['dedicated_line', 'upper_bounded', 'voronoi_disagg', 'direct_actual'].includes(s.m2Confidence || s.dataConfidence);
   const fwdMax = s.monthlyForwardMax.map(v => Number(v || 0));
   const revNeg = (s.monthlyReverseMax || Array(12).fill(0)).map(v => -Math.abs(Number(v || 0)));
   const avgArr = Array.isArray(s.monthlyAvgMW) && s.monthlyAvgMW.length === 12 ? s.monthlyAvgMW.map(v => Number(v || 0)) : null;
@@ -1723,10 +1723,10 @@ function renderTraceAndBreakdowns(s) {
 }
 
 function buildInquiryText(s) {
-  const isDirect = s.dataConfidence === 'direct_actual', ui = getUrbanInfo(s), zi = getZoningInfo(s), tkm = getTokyoDistKm(s);
+  const isDirect = ['dedicated_line', 'upper_bounded', 'voronoi_disagg', 'direct_actual'].includes(s.m2Confidence || s.dataConfidence), ui = getUrbanInfo(s), zi = getZoningInfo(s), tkm = getTokyoDistKm(s);
   const peakLine = isDirect ? `貴社公表8,760h実績・実質ピーク約${s.actualP99ForwardMW}MW・最大負荷${s.actualPeakForwardMW}MW（+2MW上乗せ試算：通常超過${s.sim2mw_normal_exceed_hours}h/年・最小残余${s.sim2mw_min_margin_mw}MW）` : `貴社公表予想潮流CSVベース（運用${s.opCapacity}MW）`;
   const revNote = Number(s.genAvailable) <= 3.0 ? `※発電側空容量が${s.genAvailable}MWと逼迫しており、24時間需要の逆潮流吸収メリットも期待できるエリアと認識しております。` : '';
-  return `件名：【事前相談】高圧データセンター（6.6kV・1.99MW・24h連続）の系統連系余力確認（${s.name}）\n\n関西電力送配電パワーグリッド株式会社 系統連系・配電計画 ご担当者様\n\nお世話になっております。${s.pref}・${s.name}（${s.nearestCity || '周辺'}／東京駅直線約${tkm ?? '-'}km）にて高圧受電データセンター（6.6kV・契約電力1,990kW・24時間連続フラット負荷）の設置を検討しており、下記ご確認をお願い申し上げます。\n\n【対象変電所サマリー（自社事前試算）】\n・変電所：${s.pref} ${s.name}（${s.bankCount}バンク×${s.unitBankCapMW}MW / 設備${s.ratedCapacity}MW / 運用${s.opCapacity}MW / N-1実効${s.n1FirmCapMW}MW）\n・周辺都市計画参考：${ui.label}${ui.zoneName ? `（${ui.zoneName}）` : ''}／用途地域：${zi.name}\n・潮流状況：${peakLine}\n・上位系統：${getUpperDisp(s)}${s.upperSiblingCount > 1 ? `（同一上位系接続変電所：${s.upperSiblingCount}件）` : ''}\n${revNote}\n\n【ご確認事項】\n1. ${s.name}および上位66kV/154kV系統における需要側（順潮流）2MW未満の最新空き枠と上位増強要否\n2. 変電所構内6.6kV引き出し口（遮断器・フィーダー枠）の空き状況、および専用線新設時の概算工事費負担金・工期目安\n3. 周辺における先行BESS（蓄電池）等の大口充電需要申込の競合状況\n4. N-1（変圧器1台停止・点検時）における24時間連続供給の切替可否`;
+  return `件名：【事前相談】高圧系統用蓄電池／受電設備（6.6kV・2MW未満）の系統連系余力確認（${s.name}）\n\n関西電力送配電株式会社 系統連系・配電計画 ご担当者様\n\nお世話になっております。${s.pref}・${s.name}（${s.nearestCity || '周辺'}／大阪駅直線約${tkm ?? '-'}km）にて高圧受電設備（6.6kV・契約電力1,990kW・2MW未満）の設置を検討しており、下記ご確認をお願い申し上げます。\n\n【対象変電所サマリー（自社事前試算）】\n・変電所：${s.pref} ${s.name}（${s.bankCount}バンク×${s.unitBankCapMW}MW / 設備${s.ratedCapacity}MW / 運用${s.opCapacity}MW / N-1実効${s.n1FirmCapMW}MW）\n・周辺都市計画参考：${ui.label}${ui.zoneName ? `（${ui.zoneName}）` : ''}／用途地域：${zi.name}\n・潮流状況：${peakLine}\n・上位系統：${getUpperDisp(s)}${s.upperSiblingCount > 1 ? `（同一上位系接続変電所：${s.upperSiblingCount}件）` : ''}\n${revNote}\n\n【ご確認事項】\n1. ${s.name}および上位77kV/154kV系統における需要側（順潮流）2MW未満の最新空き枠と上位増強要否\n2. 変電所構内6.6kV引き出し口（遮断器・フィーダー枠）の空き状況、および専用線新設時の概算工事費負担金・工期目安\n3. 周辺における先行BESS（蓄電池）等の大口充電需要申込の競合状況\n4. N-1（変圧器1台停止・点検時）における24時間連続供給の切替可否`;
 }
 
 async function copyTextSafe(txt, okMsg) {

@@ -129,13 +129,14 @@
                   <span>下限スコア</span>
                 </label>
                 <div class="flex items-center gap-1">
-                  <input id="q-min-score" type="number" min="0" max="100" value="60" oninput="syncScoreSlider(this.value);executeSearch(false)" class="w-16 px-2 py-1 rounded-lg border-2 border-emerald-500 bg-white text-center font-mono text-sm font-black text-emerald-900" />
+                  <input id="q-min-score" type="number" min="0" max="100" value="40" oninput="syncScoreSlider(this.value);executeSearch(false)" class="w-16 px-2 py-1 rounded-lg border-2 border-emerald-500 bg-white text-center font-mono text-sm font-black text-emerald-900" />
                   <span class="text-xs font-extrabold text-emerald-900">点+</span>
                 </div>
               </div>
-              <input id="q-min-score-slider" type="range" min="0" max="90" step="5" value="60" oninput="syncScoreInput(this.value);executeSearch(false)" class="w-full accent-emerald-600 cursor-pointer" />
+              <input id="q-min-score-slider" type="range" min="0" max="90" step="5" value="40" oninput="syncScoreInput(this.value);executeSearch(false)" class="w-full accent-emerald-600 cursor-pointer" />
               <div class="flex items-center justify-between gap-1 flex-wrap text-[11px]">
                 <button type="button" onclick="setMinScore(0)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">全件(0+)</button>
+                <button type="button" onclick="setMinScore(40)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">40+</button>
                 <button type="button" onclick="setMinScore(60)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">B+(60+)</button>
                 <button type="button" onclick="setMinScore(70)" class="px-2 py-0.5 rounded bg-white border border-emerald-300 hover:bg-emerald-100 font-bold">A+(70+)</button>
                 <button type="button" onclick="setMinScore(80)" class="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-500 font-bold">S(80+精鋭)</button>
