@@ -1,5 +1,422 @@
 {
-  "version": "2.1",
-  "updatedAt": "",
-  "substations": []
+  "updatedAt": "2026-12-11 20:33 JST",
+  "phase": "phase3_v3.0",
+  "bySubId": {
+    "kepco-和BE-77": {
+      "subId": "kepco-和BE-77",
+      "subKey": "和歌山県::湯崎変電所",
+      "subName": "湯崎変電所",
+      "pref": "和歌山県",
+      "lat": 33.67608,
+      "lng": 135.35045,
+      "generatedAt": "2026-12-11 20:26 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 159.8,
+      "candidateCount": 4,
+      "visibleCleanCount": 2,
+      "aiExcludedCount": 2,
+      "totalMatchedBeforeCap": 4,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-和BE-77_exclude.png",
+        "bounds": [
+          [
+            33.66247,
+            135.334378
+          ],
+          [
+            33.689688,
+            135.366527
+          ]
+        ],
+        "fileKb": 31.5
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 4,
+        "cached": 0,
+        "apiCalled": 4,
+        "unknown": 0,
+        "autoExcluded": 2,
+        "counts": {
+          "ACTIVE_PARKING": 2,
+          "UNUSED_LAND": 2
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 71.5
+      },
+      "agriCounts": {
+        "non_agri": 4,
+        "white_farm": 0,
+        "aochi_edge": 0
+      },
+      "tierCounts": {
+        "tier1": 2,
+        "tier2": 2,
+        "tier3": 0
+      },
+      "sizeCounts": {
+        "S": 2,
+        "M": 1,
+        "L": 1
+      },
+      "areaReductionPct": 98.9,
+      "hardMaskBreakdownPct": {
+        "住居系用途地域": 45.0,
+        "津波浸水想定": 15.5,
+        "土砂災害警戒区域": 14.0,
+        "急斜面・崖": 50.2,
+        "既存建物": 20.2,
+        "道路・鉄道敷": 11.5,
+        "水域・河川": 18.6,
+        "高圧送電線下": 0.8,
+        "既存施設(太陽光/駐車場/公園/学校等)": 10.7,
+        "樹林・雑木林(冬期NDVI)": 38.1
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 27.3,
+        "reachableRoadEdges": 1644,
+        "bvmapBldACount": 5892,
+        "osmBldgCount": 405,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 0,
+        "a12Failed": false,
+        "sentinel2Date": "2026-01-17",
+        "ndviFailed": false,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-和BE-77.geojson",
+      "fileKb": 18.8
+    },
+    "kepco-滋BH-77": {
+      "subId": "kepco-滋BH-77",
+      "subKey": "滋賀県::膳所変電所",
+      "subName": "膳所変電所",
+      "pref": "滋賀県",
+      "lat": 34.98353,
+      "lng": 135.88817,
+      "generatedAt": "2026-12-11 20:33 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 429.6,
+      "candidateCount": 19,
+      "visibleCleanCount": 9,
+      "aiExcludedCount": 10,
+      "totalMatchedBeforeCap": 41,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-滋BH-77_exclude.png",
+        "bounds": [
+          [
+            34.969992,
+            135.871761
+          ],
+          [
+            34.997066,
+            135.904584
+          ]
+        ],
+        "fileKb": 40.8
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 19,
+        "cached": 0,
+        "apiCalled": 19,
+        "unknown": 0,
+        "autoExcluded": 10,
+        "counts": {
+          "DENSE_FOREST": 1,
+          "EXISTING_BUILDING": 2,
+          "UNUSED_LAND": 8,
+          "ACTIVE_PARKING": 4,
+          "FACTORY_YARD": 2,
+          "SOLAR_PLANT": 1,
+          "ACTIVE_FARM": 1
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 325.8
+      },
+      "agriCounts": {
+        "non_agri": 18,
+        "white_farm": 0,
+        "aochi_edge": 1
+      },
+      "tierCounts": {
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 19
+      },
+      "sizeCounts": {
+        "S": 5,
+        "M": 5,
+        "L": 9
+      },
+      "areaReductionPct": 98.2,
+      "hardMaskBreakdownPct": {
+        "住居系用途地域": 9.0,
+        "洪水浸水想定(L2)": 3.0,
+        "土砂災害警戒区域": 6.8,
+        "急斜面・崖": 21.9,
+        "既存建物": 52.7,
+        "道路・鉄道敷": 24.5,
+        "水域・河川": 11.3,
+        "高圧送電線下": 2.8,
+        "既存施設(太陽光/駐車場/公園/学校等)": 5.9,
+        "樹林・雑木林(冬期NDVI)": 14.2
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 65.9,
+        "reachableRoadEdges": 4471,
+        "bvmapBldACount": 24899,
+        "osmBldgCount": 15403,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 1,
+        "a12Failed": false,
+        "sentinel2Date": "2026-02-13",
+        "ndviFailed": false,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-滋BH-77.geojson",
+      "fileKb": 63.2
+    }
+  },
+  "byKey": {
+    "和歌山県::湯崎変電所": {
+      "subId": "kepco-和BE-77",
+      "subKey": "和歌山県::湯崎変電所",
+      "subName": "湯崎変電所",
+      "pref": "和歌山県",
+      "lat": 33.67608,
+      "lng": 135.35045,
+      "generatedAt": "2026-12-11 20:26 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 159.8,
+      "candidateCount": 4,
+      "visibleCleanCount": 2,
+      "aiExcludedCount": 2,
+      "totalMatchedBeforeCap": 4,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-和BE-77_exclude.png",
+        "bounds": [
+          [
+            33.66247,
+            135.334378
+          ],
+          [
+            33.689688,
+            135.366527
+          ]
+        ],
+        "fileKb": 31.5
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 4,
+        "cached": 0,
+        "apiCalled": 4,
+        "unknown": 0,
+        "autoExcluded": 2,
+        "counts": {
+          "ACTIVE_PARKING": 2,
+          "UNUSED_LAND": 2
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 71.5
+      },
+      "agriCounts": {
+        "non_agri": 4,
+        "white_farm": 0,
+        "aochi_edge": 0
+      },
+      "tierCounts": {
+        "tier1": 2,
+        "tier2": 2,
+        "tier3": 0
+      },
+      "sizeCounts": {
+        "S": 2,
+        "M": 1,
+        "L": 1
+      },
+      "areaReductionPct": 98.9,
+      "hardMaskBreakdownPct": {
+        "住居系用途地域": 45.0,
+        "津波浸水想定": 15.5,
+        "土砂災害警戒区域": 14.0,
+        "急斜面・崖": 50.2,
+        "既存建物": 20.2,
+        "道路・鉄道敷": 11.5,
+        "水域・河川": 18.6,
+        "高圧送電線下": 0.8,
+        "既存施設(太陽光/駐車場/公園/学校等)": 10.7,
+        "樹林・雑木林(冬期NDVI)": 38.1
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 27.3,
+        "reachableRoadEdges": 1644,
+        "bvmapBldACount": 5892,
+        "osmBldgCount": 405,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 0,
+        "a12Failed": false,
+        "sentinel2Date": "2026-01-17",
+        "ndviFailed": false,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-和BE-77.geojson",
+      "fileKb": 18.8
+    },
+    "滋賀県::膳所変電所": {
+      "subId": "kepco-滋BH-77",
+      "subKey": "滋賀県::膳所変電所",
+      "subName": "膳所変電所",
+      "pref": "滋賀県",
+      "lat": 34.98353,
+      "lng": 135.88817,
+      "generatedAt": "2026-12-11 20:33 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 429.6,
+      "candidateCount": 19,
+      "visibleCleanCount": 9,
+      "aiExcludedCount": 10,
+      "totalMatchedBeforeCap": 41,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-滋BH-77_exclude.png",
+        "bounds": [
+          [
+            34.969992,
+            135.871761
+          ],
+          [
+            34.997066,
+            135.904584
+          ]
+        ],
+        "fileKb": 40.8
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 19,
+        "cached": 0,
+        "apiCalled": 19,
+        "unknown": 0,
+        "autoExcluded": 10,
+        "counts": {
+          "DENSE_FOREST": 1,
+          "EXISTING_BUILDING": 2,
+          "UNUSED_LAND": 8,
+          "ACTIVE_PARKING": 4,
+          "FACTORY_YARD": 2,
+          "SOLAR_PLANT": 1,
+          "ACTIVE_FARM": 1
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 325.8
+      },
+      "agriCounts": {
+        "non_agri": 18,
+        "white_farm": 0,
+        "aochi_edge": 1
+      },
+      "tierCounts": {
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 19
+      },
+      "sizeCounts": {
+        "S": 5,
+        "M": 5,
+        "L": 9
+      },
+      "areaReductionPct": 98.2,
+      "hardMaskBreakdownPct": {
+        "住居系用途地域": 9.0,
+        "洪水浸水想定(L2)": 3.0,
+        "土砂災害警戒区域": 6.8,
+        "急斜面・崖": 21.9,
+        "既存建物": 52.7,
+        "道路・鉄道敷": 24.5,
+        "水域・河川": 11.3,
+        "高圧送電線下": 2.8,
+        "既存施設(太陽光/駐車場/公園/学校等)": 5.9,
+        "樹林・雑木林(冬期NDVI)": 14.2
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 65.9,
+        "reachableRoadEdges": 4471,
+        "bvmapBldACount": 24899,
+        "osmBldgCount": 15403,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 1,
+        "a12Failed": false,
+        "sentinel2Date": "2026-02-13",
+        "ndviFailed": false,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-滋BH-77.geojson",
+      "fileKb": 63.2
+    }
+  }
 }
