@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-11 20:33 JST",
+  "updatedAt": "2026-12-11 20:40 JST",
   "phase": "phase3_v3.0",
   "bySubId": {
     "kepco-和BE-77": {
@@ -208,6 +208,208 @@
       },
       "file": "data/land_zones/kepco-滋BH-77.geojson",
       "fileKb": 63.2
+    },
+    "kepco-和AS-33": {
+      "subId": "kepco-和AS-33",
+      "subKey": "和歌山県::由良変電所",
+      "subName": "由良変電所",
+      "pref": "和歌山県",
+      "lat": 33.97694,
+      "lng": 135.08897,
+      "generatedAt": "2026-12-11 20:38 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 86.7,
+      "candidateCount": 1,
+      "visibleCleanCount": 0,
+      "aiExcludedCount": 1,
+      "totalMatchedBeforeCap": 1,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-和AS-33_exclude.png",
+        "bounds": [
+          [
+            33.963296,
+            135.072885
+          ],
+          [
+            33.990582,
+            135.10506
+          ]
+        ],
+        "fileKb": 20.5
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 1,
+        "cached": 0,
+        "apiCalled": 1,
+        "unknown": 0,
+        "autoExcluded": 1,
+        "counts": {
+          "SOLAR_PLANT": 1
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 5.7
+      },
+      "agriCounts": {
+        "non_agri": 1,
+        "white_farm": 0,
+        "aochi_edge": 0
+      },
+      "tierCounts": {
+        "tier1": 0,
+        "tier2": 1,
+        "tier3": 0
+      },
+      "sizeCounts": {
+        "S": 1,
+        "M": 0,
+        "L": 0
+      },
+      "areaReductionPct": 100.0,
+      "hardMaskBreakdownPct": {
+        "津波浸水想定": 5.0,
+        "土砂災害警戒区域": 9.2,
+        "急斜面・崖": 64.6,
+        "既存建物": 4.3,
+        "道路・鉄道敷": 3.8,
+        "水域・河川": 31.7,
+        "高圧送電線下": 0.8,
+        "既存施設(太陽光/駐車場/公園/学校等)": 0.5,
+        "樹林・雑木林(冬期NDVI)": 54.0,
+        "農振青地農地(A12∩筆)": 3.1
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 68.0,
+        "reachableRoadEdges": 210,
+        "bvmapBldACount": 2156,
+        "osmBldgCount": 78,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 7,
+        "a12Failed": false,
+        "sentinel2Date": "2026-01-17",
+        "ndviFailed": false,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-和AS-33.geojson",
+      "fileKb": 4.7
+    },
+    "kepco-神AU-77": {
+      "subId": "kepco-神AU-77",
+      "subKey": "兵庫県::大浜変電所",
+      "subName": "大浜変電所",
+      "pref": "兵庫県",
+      "lat": 34.70956,
+      "lng": 135.38978,
+      "generatedAt": "2026-12-11 20:40 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 127.7,
+      "candidateCount": 5,
+      "visibleCleanCount": 5,
+      "aiExcludedCount": 0,
+      "totalMatchedBeforeCap": 5,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-神AU-77_exclude.png",
+        "bounds": [
+          [
+            34.69618,
+            135.373238
+          ],
+          [
+            34.722937,
+            135.406327
+          ]
+        ],
+        "fileKb": 11.1
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 5,
+        "cached": 0,
+        "apiCalled": 5,
+        "unknown": 0,
+        "autoExcluded": 0,
+        "counts": {
+          "UNUSED_LAND": 5
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 37.0
+      },
+      "agriCounts": {
+        "non_agri": 5,
+        "white_farm": 0,
+        "aochi_edge": 0
+      },
+      "tierCounts": {
+        "tier1": 4,
+        "tier2": 0,
+        "tier3": 1
+      },
+      "sizeCounts": {
+        "S": 1,
+        "M": 1,
+        "L": 3
+      },
+      "areaReductionPct": 99.4,
+      "hardMaskBreakdownPct": {
+        "市街化調整区域": 3.6,
+        "住居系用途地域": 27.8,
+        "洪水浸水想定(L2)": 54.7,
+        "高潮浸水想定": 83.6,
+        "津波浸水想定": 26.3,
+        "急斜面・崖": 3.7,
+        "既存建物": 54.7,
+        "道路・鉄道敷": 23.3,
+        "水域・河川": 16.4,
+        "高圧送電線下": 5.5,
+        "既存施設(太陽光/駐車場/公園/学校等)": 9.3
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 82.9,
+        "reachableRoadEdges": 2042,
+        "bvmapBldACount": 21466,
+        "osmBldgCount": 23223,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 0,
+        "a12Failed": false,
+        "sentinel2Date": "invalid_ndvi",
+        "ndviFailed": true,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)",
+          "Sentinel-2冬期NDVI未取得(OSM森林のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-神AU-77.geojson",
+      "fileKb": 22.7
     }
   },
   "byKey": {
@@ -417,6 +619,208 @@
       },
       "file": "data/land_zones/kepco-滋BH-77.geojson",
       "fileKb": 63.2
+    },
+    "和歌山県::由良変電所": {
+      "subId": "kepco-和AS-33",
+      "subKey": "和歌山県::由良変電所",
+      "subName": "由良変電所",
+      "pref": "和歌山県",
+      "lat": 33.97694,
+      "lng": 135.08897,
+      "generatedAt": "2026-12-11 20:38 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 86.7,
+      "candidateCount": 1,
+      "visibleCleanCount": 0,
+      "aiExcludedCount": 1,
+      "totalMatchedBeforeCap": 1,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-和AS-33_exclude.png",
+        "bounds": [
+          [
+            33.963296,
+            135.072885
+          ],
+          [
+            33.990582,
+            135.10506
+          ]
+        ],
+        "fileKb": 20.5
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 1,
+        "cached": 0,
+        "apiCalled": 1,
+        "unknown": 0,
+        "autoExcluded": 1,
+        "counts": {
+          "SOLAR_PLANT": 1
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 5.7
+      },
+      "agriCounts": {
+        "non_agri": 1,
+        "white_farm": 0,
+        "aochi_edge": 0
+      },
+      "tierCounts": {
+        "tier1": 0,
+        "tier2": 1,
+        "tier3": 0
+      },
+      "sizeCounts": {
+        "S": 1,
+        "M": 0,
+        "L": 0
+      },
+      "areaReductionPct": 100.0,
+      "hardMaskBreakdownPct": {
+        "津波浸水想定": 5.0,
+        "土砂災害警戒区域": 9.2,
+        "急斜面・崖": 64.6,
+        "既存建物": 4.3,
+        "道路・鉄道敷": 3.8,
+        "水域・河川": 31.7,
+        "高圧送電線下": 0.8,
+        "既存施設(太陽光/駐車場/公園/学校等)": 0.5,
+        "樹林・雑木林(冬期NDVI)": 54.0,
+        "農振青地農地(A12∩筆)": 3.1
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 68.0,
+        "reachableRoadEdges": 210,
+        "bvmapBldACount": 2156,
+        "osmBldgCount": 78,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 7,
+        "a12Failed": false,
+        "sentinel2Date": "2026-01-17",
+        "ndviFailed": false,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-和AS-33.geojson",
+      "fileKb": 4.7
+    },
+    "兵庫県::大浜変電所": {
+      "subId": "kepco-神AU-77",
+      "subKey": "兵庫県::大浜変電所",
+      "subName": "大浜変電所",
+      "pref": "兵庫県",
+      "lat": 34.70956,
+      "lng": 135.38978,
+      "generatedAt": "2026-12-11 20:40 JST",
+      "phase": "phase3_v3.0",
+      "elapsedSec": 127.7,
+      "candidateCount": 5,
+      "visibleCleanCount": 5,
+      "aiExcludedCount": 0,
+      "totalMatchedBeforeCap": 5,
+      "excludeMap": {
+        "file": "data/land_zones/kepco-神AU-77_exclude.png",
+        "bounds": [
+          [
+            34.69618,
+            135.373238
+          ],
+          [
+            34.722937,
+            135.406327
+          ]
+        ],
+        "fileKb": 11.1
+      },
+      "visionSummary": {
+        "enabled": true,
+        "apiKeyConfigured": true,
+        "evaluated": 5,
+        "cached": 0,
+        "apiCalled": 5,
+        "unknown": 0,
+        "autoExcluded": 0,
+        "counts": {
+          "UNUSED_LAND": 5
+        },
+        "modelsTried": [
+          "gemini-3.6-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash-lite"
+        ],
+        "fewshotSig": "none",
+        "elapsedSec": 37.0
+      },
+      "agriCounts": {
+        "non_agri": 5,
+        "white_farm": 0,
+        "aochi_edge": 0
+      },
+      "tierCounts": {
+        "tier1": 4,
+        "tier2": 0,
+        "tier3": 1
+      },
+      "sizeCounts": {
+        "S": 1,
+        "M": 1,
+        "L": 3
+      },
+      "areaReductionPct": 99.4,
+      "hardMaskBreakdownPct": {
+        "市街化調整区域": 3.6,
+        "住居系用途地域": 27.8,
+        "洪水浸水想定(L2)": 54.7,
+        "高潮浸水想定": 83.6,
+        "津波浸水想定": 26.3,
+        "急斜面・崖": 3.7,
+        "既存建物": 54.7,
+        "道路・鉄道敷": 23.3,
+        "水域・河川": 16.4,
+        "高圧送電線下": 5.5,
+        "既存施設(太陽光/駐車場/公園/学校等)": 9.3
+      },
+      "dataCoverage": {
+        "startRoadSnapDistM": 82.9,
+        "reachableRoadEdges": 2042,
+        "bvmapBldACount": 21466,
+        "osmBldgCount": 23223,
+        "bvmapFailed": false,
+        "demSource": "dem5a",
+        "demMissing": true,
+        "fudeSource": "naro_fgb_failed",
+        "fudeTaCount": 0,
+        "fudeHatakeCount": 0,
+        "fudeFailed": true,
+        "a12AochiCount": 0,
+        "a12Failed": false,
+        "sentinel2Date": "invalid_ndvi",
+        "ndviFailed": true,
+        "gsiHazardFailed": false,
+        "unknownFlags": [
+          "標高DEM一部欠損",
+          "NARO筆ポリゴン未取得(OSM農地のみで代替)",
+          "Sentinel-2冬期NDVI未取得(OSM森林のみで代替)"
+        ]
+      },
+      "file": "data/land_zones/kepco-神AU-77.geojson",
+      "fileKb": 22.7
     }
   }
 }
