@@ -602,8 +602,12 @@ def _scan_pbf_osmium(pbf_path: Path, sub_info: list, cell_map: dict, buckets: di
 
 
 def _scan_pbf_pyogrio(pbf_path: Path, sub_info: list, cell_map: dict, buckets: dict, reg: str, bbox=None):
-    """pyogrio GDAL OSMドライバで lines / multipolygons を高速走査"""
+    """pyogrio GDAL OSMドライバで lines / multipolygons を高速走査（大容量PBF向け一時バッファ拡張）"""
     print(f"[INFO] site_infra PBF走査中 (pyogrio / {reg}: {len(sub_info)}変電所): {pbf_path.name}")
+    try:
+        pyogrio.set_gdal_config_options({"OSM_MAX_TMPFILE_SIZE": "2048"})
+    except Exception:
+        pass
     gdal_bbox = (bbox[1], bbox[0], bbox[3], bbox[2]) if bbox else None
 
     # 1) lines: 道路・鉄道
@@ -617,6 +621,7 @@ def _scan_pbf_pyogrio(pbf_path: Path, sub_info: list, cell_map: dict, buckets: d
         )
         hw_col, rl_col, ot_col = fields[0], fields[1], fields[2]
         geoms = from_wkb(wkbs)
+        print(f"  [INFO] pyogrio lines ({reg}): {len(geoms)}件処理中...")
         for i, g in enumerate(geoms):
             if g is None or g.is_empty:
                 continue
@@ -630,36 +635,54 @@ def _scan_pbf_pyogrio(pbf_path: Path, sub_info: list, cell_map: dict, buckets: d
     except Exception as e:
         print(f"  [WARN] pyogrio lines走査警告 ({reg}): {e}")
 
-    # 2) multipolygons: 土地利用・森林・建物
+    # 2) multipolygons (土地利用・森林のみ先読み: 工業・住宅・森林・農地を確実に全件捕捉)
     try:
         _, _, wkbs, fields = pyogrio.raw.read(
             str(pbf_path),
             layer="multipolygons",
-            columns=["landuse", "natural", "building"],
-            where="landuse IN ('industrial','commercial','retail','residential','forest','farmland','meadow','orchard','greenhouse_horticulture','allotments') OR natural IN ('wood','scrub','cliff','peak') OR building IS NOT NULL",
+            columns=["landuse", "natural"],
+            where="landuse IN ('industrial','commercial','retail','residential','forest','farmland','meadow','orchard','greenhouse_horticulture','allotments') OR natural IN ('wood','scrub','cliff','peak')",
             bbox=gdal_bbox,
         )
-        lu_col, nat_col, bl_col = fields[0], fields[1], fields[2]
+        lu_col, nat_col = fields[0], fields[1]
         geoms = from_wkb(wkbs)
+        print(f"  [INFO] pyogrio landuse/natural ({reg}): {len(geoms)}件処理中...")
         for i, g in enumerate(geoms):
             if g is None or g.is_empty:
                 continue
             lu = str(lu_col[i] or "")
             nat = str(nat_col[i] or "")
-            bl = str(bl_col[i] or "")
-            # 建物単体は代表点のみで超高速処理
-            if bl and not (lu or nat):
-                c = g.representative_point()
-                _accumulate_poly_or_bldg([(float(c.y), float(c.x))], "", "", bl, sub_info, cell_map, buckets)
-                continue
             polys = list(g.geoms) if hasattr(g, "geoms") else [g]
             for p in polys:
                 if p.is_empty or not hasattr(p, "exterior"):
                     continue
                 pts = [(float(y), float(x)) for x, y in p.exterior.coords]
-                _accumulate_poly_or_bldg(pts, lu, nat, bl, sub_info, cell_map, buckets)
+                _accumulate_poly_or_bldg(pts, lu, nat, "", sub_info, cell_map, buckets)
     except Exception as e:
-        print(f"  [WARN] pyogrio multipolygons走査警告 ({reg}): {e}")
+        print(f"  [WARN] pyogrio landuse走査警告 ({reg}): {e}")
+
+    # 3) multipolygons (建物のみ: 代表点高速集計)
+    try:
+        _, _, wkbs, fields = pyogrio.raw.read(
+            str(pbf_path),
+            layer="multipolygons",
+            columns=["building"],
+            where="building IS NOT NULL",
+            bbox=gdal_bbox,
+        )
+        bl_col = fields[0]
+        geoms = from_wkb(wkbs)
+        print(f"  [INFO] pyogrio buildings ({reg}): {len(geoms)}件処理中...")
+        for i, g in enumerate(geoms):
+            if g is None or g.is_empty:
+                continue
+            bl = str(bl_col[i] or "")
+            if not bl:
+                continue
+            c = g.representative_point()
+            _accumulate_poly_or_bldg([(float(c.y), float(c.x))], "", "", bl, sub_info, cell_map, buckets)
+    except Exception as e:
+        print(f"  [WARN] pyogrio buildings走査警告 ({reg}): {e}")
 
 
 def _load_bucket_cache() -> dict:
@@ -704,16 +727,9 @@ def evaluate_site_infra_batch(target_specs: list, force_rescan: bool = False) ->
         pbfs = _find_pbf_paths()
         by_reg = {"kansai": [], "chubu": []}
         for _, sp in todo_specs:
-            reg = sp.get("osmRegion", "kansai")
-            if reg not in by_reg:
-                reg = "kansai"
+            # 関西2府4県は kansai PBF のみ、越境3県（福井・岐阜・三重）は chubu PBF のみで二重カウントを防止
+            reg = "chubu" if sp.get("pref") in ("福井県", "岐阜県", "三重県") else "kansai"
             by_reg[reg].append(sp)
-            # 福井・滋賀・三重・岐阜の境界帯は両方チェック
-            la, lo = float(sp["lat"]), float(sp["lng"])
-            if CHUBU_BORDER_BBOX[0] <= la <= CHUBU_BORDER_BBOX[2] and CHUBU_BORDER_BBOX[1] <= lo <= CHUBU_BORDER_BBOX[3]:
-                other = "chubu" if reg == "kansai" else "kansai"
-                if sp not in by_reg[other]:
-                    by_reg[other].append(sp)
 
         cell = 0.02
         for reg, bbox in (("kansai", None), ("chubu", CHUBU_BORDER_BBOX)):
