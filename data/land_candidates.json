@@ -1,9 +1,9 @@
 {
-  "updatedAt": "2026-12-12 03:45 JST",
+  "updatedAt": "2026-12-16 03:41 JST",
   "scoutVersion": "v6.0",
-  "scannedSubstationsCount": 7,
-  "totalScannedMetaCount": 30,
-  "totalCandidatePins": 9,
+  "scannedSubstationsCount": 10,
+  "totalScannedMetaCount": 60,
+  "totalCandidatePins": 12,
   "byKey": {
     "和歌山県::湯崎変電所": {
       "subId": "kepco-和BE-77",
@@ -563,6 +563,206 @@
           "tier": "near"
         }
       ]
+    },
+    "京都府::綾部変電所": {
+      "subId": "kepco-京AE-33",
+      "name": "綾部変電所",
+      "pref": "京都府",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 51,
+      "subModules": {
+        "m1": 77,
+        "m2": 91,
+        "m3": 92,
+        "m4": 51,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "measured",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "candidates": [
+        {
+          "lat": 35.351619,
+          "lng": 135.27112,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "市街化調整区域",
+          "title": "[本命・小型約729坪:草地・非農地(開発可能性大)] 公図3筆合算 [非農地・農地台帳外] [実道1446m]",
+          "detailName": "実道路1446m(直線444m) / M6:58(横断リスクなし) / 最終BN:58 / 公図筆確定 / 中型500坪級 / 市街化調整区域(許認可要確認) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複1%) / 道路42m / 建物81m / 傾斜5.5° / ハザード外 / AI所見: 農地マップ外の平坦な草地・空き地であり、建物や障害物がなく、周囲に道路が通っており開発可能性が高い",
+          "lotCount": 3,
+          "sqm": 2409,
+          "tsubo": 729,
+          "distKm": 0.44,
+          "roadDistKm": 1.45,
+          "nearestBldgM": 81,
+          "nearestRoadM": 42,
+          "elevM": 108.5,
+          "slopeDeg": 5.5,
+          "powerNear": true,
+          "score": 69,
+          "modules": {
+            "m1": 77,
+            "m2": 91,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 58
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 58,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 実道路1.45km制約",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 444,
+            "roadDistM": 1446,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "草地・非農地(開発可能性大)",
+          "aiReason": "農地マップ外の平坦な草地・空き地であり、建物や障害物がなく、周囲に道路が通っており開発可能性が高い",
+          "tier": "primary"
+        }
+      ]
+    },
+    "滋賀県::土山町変電所": {
+      "subId": "kepco-滋BN-77",
+      "name": "土山町変電所",
+      "pref": "滋賀県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 50,
+      "subModules": {
+        "m1": 50,
+        "m2": 78,
+        "m3": 100,
+        "m4": 80,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "spatial_est",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "candidates": [
+        {
+          "lat": 34.942433,
+          "lng": 136.27286,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "市街化調整区域",
+          "title": "[参考・林地:森林・雑木林] 公図2筆合算 [非農地・農地台帳外] [実道384m]",
+          "detailName": "【参考・林地(空き地/白地農地0件のため)】実道路384m(直線156m) / M6:100(横断リスクなし) / 最終BN:50 / 公図筆確定 / コンテナ小型300坪級 / 市街化調整区域(許認可要確認) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複0%) / 道路21m / 建物64m / 傾斜3.0° / ハザード外 / AI所見: 赤枠内の大部分が森林・雑木林で覆われているため林地フォールバックとして判定",
+          "lotCount": 2,
+          "sqm": 1357,
+          "tsubo": 410,
+          "distKm": 0.16,
+          "roadDistKm": 0.38,
+          "nearestBldgM": 64,
+          "nearestRoadM": 21,
+          "elevM": 230.9,
+          "slopeDeg": 3.0,
+          "powerNear": true,
+          "score": 55,
+          "modules": {
+            "m1": 50,
+            "m2": 78,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 100
+          },
+          "m2Status": "spatial_est",
+          "finalBottleneckIndex": 50,
+          "finalBottleneckModule": "M1",
+          "finalBottleneckReason": "M1(一次系統): 上位系統の兄弟相乗り競合(9件)",
+          "m6Risks": [],
+          "routeMetrics": {
+            "straightDistM": 156,
+            "roadDistM": 384,
+            "crossRiver": false,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "FOREST",
+          "aiLandType": "森林・雑木林",
+          "aiReason": "赤枠内の大部分が森林・雑木林で覆われているため林地フォールバックとして判定",
+          "tier": "near"
+        }
+      ]
+    },
+    "兵庫県::岩岡変電所": {
+      "subId": "kepco-神DO-77",
+      "name": "岩岡変電所",
+      "pref": "兵庫県",
+      "osmRegion": "kansai",
+      "coordAccuracy": "exact_osm",
+      "subBottleneckIndex": 50,
+      "subModules": {
+        "m1": 61,
+        "m2": 97,
+        "m3": 96,
+        "m4": 50,
+        "m5": null,
+        "m6": null
+      },
+      "m2Status": "measured",
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "candidates": [
+        {
+          "lat": 34.730377,
+          "lng": 134.961011,
+          "kind": "non_farm",
+          "roadWidthOk": false,
+          "zoning": "市街化調整区域",
+          "title": "[本命・300坪級約306坪:非農地・空き地・資材置場] 公図単筆(岩岡町岩岡1851) [非農地・農地台帳外] [実道962m]",
+          "detailName": "実道路962m(直線650m) / M6:61(主要河川横断(-25)) / 最終BN:61 / 公図筆確定 / コンテナ小型300坪級 / 市街化調整区域(許認可要確認) / 幅員要確認(5.5m未満道路) / 非農地(筆ポリゴン重複15%) / 道路17m / 建物65m / 傾斜1.6° / ハザード外 / AI所見: 赤枠内は建物や白線のない平坦な空き地・砂利敷き状のスペースとなっており、隣接してため池やビニールハウスはあるものの農地台帳外の非農地として開発可能性が高い",
+          "lotCount": 1,
+          "sqm": 1010,
+          "tsubo": 306,
+          "distKm": 0.65,
+          "roadDistKm": 0.96,
+          "nearestBldgM": 65,
+          "nearestRoadM": 17,
+          "elevM": 77.9,
+          "slopeDeg": 1.6,
+          "powerNear": false,
+          "score": 79,
+          "modules": {
+            "m1": 61,
+            "m2": 97,
+            "m3": null,
+            "m4": null,
+            "m5": null,
+            "m6": 61
+          },
+          "m2Status": "measured",
+          "finalBottleneckIndex": 61,
+          "finalBottleneckModule": "M6",
+          "finalBottleneckReason": "M6: 主要河川横断(-25) / 実道路0.96km",
+          "m6Risks": [
+            "主要河川横断(-25)"
+          ],
+          "routeMetrics": {
+            "straightDistM": 650,
+            "roadDistM": 962,
+            "crossRiver": true,
+            "crossRail": false,
+            "crossHighway": false,
+            "undergroundSuspected": false
+          },
+          "aiVerdict": "OK",
+          "aiLandType": "非農地・空き地・資材置場",
+          "aiReason": "赤枠内は建物や白線のない平坦な空き地・砂利敷き状のスペースとなっており、隣接してため池やビニールハウスはあるものの農地台帳外の非農地として開発可能性が高い",
+          "tier": "primary"
+        }
+      ]
     }
   },
   "scannedMeta": {
@@ -745,6 +945,186 @@
       "scannedAt": "2026-12-12 03:45 JST",
       "pinCount": 0,
       "subId": "kepco-北CU-77"
+    },
+    "大阪府::三国変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北CY-77"
+    },
+    "大阪府::御幣島変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北FD-77"
+    },
+    "大阪府::猪飼野変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北FB-77"
+    },
+    "大阪府::蛸地蔵変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南EL-77"
+    },
+    "大阪府::旭ヶ丘変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南CM-77"
+    },
+    "大阪府::錦綾変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南BU-77"
+    },
+    "大阪府::石津川変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南CO-77"
+    },
+    "大阪府::築港変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北EI-77"
+    },
+    "京都府::綾部変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 1,
+      "subId": "kepco-京AE-33"
+    },
+    "和歌山県::由良変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-和AS-33"
+    },
+    "滋賀県::土山町変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 1,
+      "subId": "kepco-滋BN-77"
+    },
+    "兵庫県::西脇変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫AC-77"
+    },
+    "兵庫県::岩岡変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 1,
+      "subId": "kepco-神DO-77"
+    },
+    "奈良県::高天町変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-奈E-77"
+    },
+    "大阪府::北島橋変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北CF-77"
+    },
+    "大阪府::刑部変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南BJ-77"
+    },
+    "大阪府::金岡変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南CL-77"
+    },
+    "大阪府::竜神変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南CG-77"
+    },
+    "大阪府::忠岡変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南DT-77"
+    },
+    "大阪府::荒本変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南M-77"
+    },
+    "和歌山県::下津変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-和AN-77"
+    },
+    "和歌山県::田辺変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-和BA-77"
+    },
+    "兵庫県::石守変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-姫CD-77"
+    },
+    "大阪府::北浜変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北DO-77"
+    },
+    "大阪府::友井変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-南AK-77"
+    },
+    "大阪府::放出変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北EQ-77"
+    },
+    "大阪府::岡町変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北DA-77"
+    },
+    "京都府::大久保変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-京DC-77"
+    },
+    "大阪府::交野変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-北BO-77"
+    },
+    "和歌山県::手平変電所": {
+      "scoutVersion": "v6.0",
+      "scannedAt": "2026-12-16 03:41 JST",
+      "pinCount": 0,
+      "subId": "kepco-和AA-77"
     }
   }
 }
