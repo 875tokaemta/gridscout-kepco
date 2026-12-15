@@ -474,6 +474,8 @@ function applyPreset(mode) {
   document.getElementById('q-sleeping-only').checked = false;
   const hzEl = document.getElementById('q-exclude-direct-hazard');
   if (hzEl) hzEl.checked = (mode !== 'all');
+  const n1El = document.getElementById('q-exclude-n1-le2');
+  if (n1El) n1El.checked = false;
   const blEl = document.getElementById('q-exclude-bess-large');
   if (blEl) blEl.checked = (mode !== 'all');
   const bdEl = document.getElementById('q-exclude-bess-delay');
@@ -505,12 +507,14 @@ function applyPreset(mode) {
 
 function getQuery() {
   const hzEl = document.getElementById('q-exclude-direct-hazard');
+  const n1El = document.getElementById('q-exclude-n1-le2');
   const blEl = document.getElementById('q-exclude-bess-large');
   const bdEl = document.getElementById('q-exclude-bess-delay');
   return {
     prefs: new Set(selectedPrefs), tokyoBands: new Set(selectedTokyoBands),
     minScore: Math.max(0, parseInt(document.getElementById('q-min-score')?.value || '0', 10) || 0),
     excludeDirectHazard: hzEl ? Boolean(hzEl.checked) : true,
+    excludeN1Le2: n1El ? Boolean(n1El.checked) : false,
     excludeBessLarge: blEl ? Boolean(blEl.checked) : true,
     excludeBessDelay: bdEl ? Boolean(bdEl.checked) : false,
     reverseGem: Boolean(document.getElementById('q-reverse-gem')?.checked),
@@ -533,6 +537,10 @@ function passesFilters(s, q) {
   if (q.excludeBessLarge && s.kepcoBessZone?.status === 'large_reinforcement') return false;
   if (q.excludeBessDelay && s.kepcoBessZone?.status === 'delayed_connection') return false;
   if (q.excludeDirectHazard && s.hazard?.directHazard) return false;
+  if (q.excludeN1Le2) {
+    const n1i = getN1MarginInfo(s);
+    if (n1i.isZero || n1i.val === null || n1i.val <= 2.0) return false;
+  }
   if (q.tokyoBands.size < 4) {
     if (s.coordAccuracy === 'unlocated' || !q.tokyoBands.has(getTokyoBandKey(getTokyoDistKm(s)))) return false;
   }

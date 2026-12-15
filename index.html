@@ -177,6 +177,11 @@
                   <span>🌊 変電所直下ハザード自動除外（洪水･土砂･津波）</span>
                   <span class="ml-auto text-[10px] font-bold text-rose-700">※周囲浸水のみ残す</span>
                 </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-red-50 px-2 py-1 rounded border border-red-400 font-bold text-red-950 text-[11px] w-full" title="N-1実効空き容量が2.0MW以下（0MW・1バンク含む）の変電所を除外し、N-1残が2.0MW超の地点だけを表示します">
+                  <input id="q-exclude-n1-le2" type="checkbox" onchange="executeSearch(false)" class="accent-red-600" />
+                  <span>🚫 N-1余力2MW以下を除外（N-1残 &gt; 2.0MWのみ）</span>
+                  <span class="ml-auto text-[10px] font-semibold text-red-800">※1.99MW安全側</span>
+                </label>
                 <label class="inline-flex items-center gap-1 cursor-pointer select-none bg-white px-2 py-1 rounded border border-indigo-300 font-bold text-indigo-900 text-[11px]">
                   <input id="q-reverse-gem" type="checkbox" onchange="executeSearch(false)" class="accent-indigo-600" />
                   <span>⚡逆張り穴場(発電空≤3 &amp; 空き≥10MW)</span>
