@@ -1,22 +1,33 @@
 #!/usr/bin/env python3
 """
-GridScout 6.6kV KEPCO — +2.0MW直接シミュレーション ＆ M1/M2厳格スコアリング ＆ ボロノイ空間需要推計エンジン
-【設計原則】
-1. M2スコア（純粋な空き余裕度: 0〜100点）とデータ確度バッジ（実測 / 上限保証 / 空間推計 / CSV推計）を完全分離。
-   不確かさによる一律キャップは行わず、確度は独立バッジ＆UIフィルタで明示する。
-2. 共有送電線・直上変圧器に複数変電所が連なる場合:
-   - 最悪ケース上限チェック（共有全体ピーク+2MW < 当該容量×0.70）で数学的安全を自動証明（上限保証）
-   - 上限保証に該当しない場合、ボロノイ配電圏（OSM建物・工場/商業/住宅・用途地域等）で需要ウェイトを
-     空間按分して8,760hプロファイルを推計し、局所混雑リスクを検知する。
-3. 関電公式「大規模上位系統増強必要地域マップ」はM1点数には混ぜず、独立バッジ＋除外フィルタで制御（案B確定）。
+GridScout 6.6kV KEPCO — v2.0 厳格3区分判定（PASS / UNKNOWN / FAIL）＆ +2.1MVA物理シミュ ＆ FCFS参考スコアエンジン
+【v2.0 設計原則（AI Studio ＆ Claude 統合監査仕様）】
+1. 根拠なき推計MW（ボロノイ按分・CSV決め打ち）を完全廃止。
+   - PASS   : 見えていない流れがなく、年間最大(p100)+2.1MVAが通常容量・変圧器N-1・送電線N-1・バンク偏り・上流全ホップすべて収まる
+   - UNKNOWN: 個別6.6kVの空きMWは null（未計測）。上流余裕あり(Tier2: 要事前相談) と 計測不完全/予備線/都心部/スパイク要確認(Tier3) に分離
+   - FAIL   : 1バンク単独・N-1余力不足・容量超過・上流系統逼迫・送電線N-1超過など、物理的に無理
+2. 先行先着（FCFS）統一: 兄弟変電所数による減点・キャップ・空きMW縮小を完全撤廃し、上流設備の実測逼迫ハードゲート＋「残り枠数/レース警告」へ統一。
+3. N-1要件切替対応: N-1必須（初期ON）の判定 verdict に加え、N-1非必須（1MW級・単機許容）時の verdictNoN1 も同時算出。
+4. 発電側「空容量」「N-1電制可否」は需要（順潮流）側のプラス評価・空きMW算出に一切混入させない。
+5. 変圧器N-1の「×1.05（過負荷前提）」を完全撤廃（n1_firm = op_cap * (bank - 1) / bank）。
 """
-from array import array
 import math
 
+DC_LOAD_MVA = 2.1
+DC_LOAD_MW = 2.0
 
-def run_hourly_2mw_simulation(clean_hourly_scaled, op_cap: float, n1_firm_cap: float, bank: int, scaled_p99_fwd: float, scaled_peak_fwd: float) -> dict:
-    """外れ値除外済み8,760hクリーンデータへの +2.0MW / +2.5MW 直接上乗せ物理シミュレーション"""
-    if not clean_hourly_scaled or op_cap <= 0:
+
+def run_hourly_2mw_simulation(
+    clean_hourly,
+    op_cap: float,
+    n1_firm_cap: float,
+    bank: int,
+    eff_peak_mw: float,
+    p999_fwd: float = None,
+    residual_pad_mw: float = 0.0,
+) -> dict:
+    """8,760hクリーンデータへの +2.1MVA（+2.0MW）/ +2.5MW 直接上乗せ物理シミュレーション（年間最大基準）"""
+    if not clean_hourly or op_cap <= 0:
         return {k: None for k in (
             "sim2mw_normal_exceed_hours", "sim2mw_over70_hours", "sim2mw_over80_hours", "sim2mw_over90_hours",
             "sim2mw_n1_exceed_hours", "sim2mw_min_margin_mw", "sim2mw_min_margin_max_mw",
@@ -27,9 +38,9 @@ def run_hourly_2mw_simulation(clean_hourly_scaled, op_cap: float, n1_firm_cap: f
     exc2 = o70 = o80 = o90 = exc_n1 = exc25 = o80_25 = 0
     has_n1 = bank >= 2 and n1_firm_cap > 0
 
-    for v in clean_hourly_scaled:
-        load = v if v > 0.0 else 0.0
-        s2, s25 = load + 2.0, load + 2.5
+    for v in clean_hourly:
+        load = (v if v > 0.0 else 0.0) + residual_pad_mw
+        s2, s25 = load + DC_LOAD_MVA, load + 2.5
         if s2 > op_cap:
             exc2 += 1
         if s2 > th70:
@@ -45,298 +56,551 @@ def run_hourly_2mw_simulation(clean_hourly_scaled, op_cap: float, n1_firm_cap: f
         if s25 > th80:
             o80_25 += 1
 
+    min_m_max = round(op_cap - (eff_peak_mw + DC_LOAD_MVA), 2)
+    ref_p999 = p999_fwd if p999_fwd is not None else eff_peak_mw
     return {
-        "simHours": len(clean_hourly_scaled),
-        "sim2mw_normal_exceed_hours": exc2, "sim2mw_over70_hours": o70,
-        "sim2mw_over80_hours": o80, "sim2mw_over90_hours": o90,
+        "simHours": len(clean_hourly),
+        "sim2mw_normal_exceed_hours": exc2,
+        "sim2mw_over70_hours": o70,
+        "sim2mw_over80_hours": o80,
+        "sim2mw_over90_hours": o90,
         "sim2mw_n1_exceed_hours": exc_n1,
-        "sim2mw_min_margin_mw": round(op_cap - (scaled_p99_fwd + 2.0), 2),
-        "sim2mw_min_margin_max_mw": round(op_cap - (scaled_peak_fwd + 2.0), 2),
-        "sim25mw_normal_exceed_hours": exc25, "sim25mw_over80_hours": o80_25,
-        "sim25mw_min_margin_mw": round(op_cap - (scaled_p99_fwd + 2.5), 2),
+        # v2.0: 最小残余も年間最大(p100)+2.1MVA基準に統一
+        "sim2mw_min_margin_mw": min_m_max,
+        "sim2mw_min_margin_max_mw": min_m_max,
+        "sim2mw_min_margin_p999_mw": round(op_cap - (ref_p999 + residual_pad_mw + DC_LOAD_MVA), 2),
+        "sim25mw_normal_exceed_hours": exc25,
+        "sim25mw_over80_hours": o80_25,
+        "sim25mw_min_margin_mw": round(op_cap - (eff_peak_mw + 2.5), 2),
     }
 
 
-def compute_spatial_demand_weight(item_meta: dict, op_cap: float, infra_metrics: dict = None, pref_urban: bool = False) -> float:
-    """
-    ボロノイ配電圏／周辺1km立地指標から変電所ごとの相対需要ウェイトを算出する。
-    共有パイプ（77kV送電線・直上変圧器）の8,760h潮流を配下変電所へ空間按分するための重み。
-    - 建物数・工業面積・商業面積・住宅地率・生活道路延長が取得済なら実空間需要ウェイトを計算
-    - 座標未確定・立地未評価の場合は運用容量×都市度係数をフォールバック利用
-    """
-    base_cap = max(5.0, float(op_cap or 20.0))
-    if not infra_metrics:
-        urban_mul = 1.25 if pref_urban else 0.95
-        return round(base_cap * urban_mul, 2)
-
-    tot_bldg = float(infra_metrics.get("totalBldgCount1km") or 0)
-    ind_ha = float(infra_metrics.get("industrialAreaHa") or 0.0)
-    comm_ha = float(infra_metrics.get("commercialAreaHa") or 0.0)
-    res_pct = float(infra_metrics.get("residentialPct") or 0.0)
-    res_road_km = float(infra_metrics.get("resRoad1kmKm") or 0.0)
-    ind_bldg = float(infra_metrics.get("industrialBldgCount") or 0)
-    forest_pct = float(infra_metrics.get("forestRatioPct") or 0.0)
-
-    # 空間需要指数（工業・商業は単位面積あたり負荷が高く、森林優占・低開発地は低い）
-    spatial_raw = (
-        1.0
-        + min(18.0, ind_ha * 0.45 + ind_bldg * 0.25)
-        + min(16.0, comm_ha * 0.85)
-        + min(14.0, res_pct * 0.22 + res_road_km * 0.25)
-        + min(12.0, math.log1p(tot_bldg) * 1.4)
-    )
-    if forest_pct >= 55.0 and ind_ha < 3.0:
-        spatial_raw *= 0.65
-
-    # 容量ベース(50%)と実空間需要(50%)のハイブリッド（極端な過大・過小按分を防止）
-    cap_factor = math.sqrt(base_cap / 25.0)
-    return round(max(2.0, spatial_raw * (0.55 + 0.45 * cap_factor)), 2)
-
-
-def compute_module_scores(
+def evaluate_kepco_verdict(
     *,
-    bank: int, op_cap: float, unit_bank_cap: float, n1_firm_cap: float, n1_margin: float,
-    est_fwd_margin: float, upper_status: str, upper_actual_util_pct, upper_sim2_exceed_hours: int,
-    upper_inferred_by_distance: bool, inferred_upper_util_pct, sibling_count: int, upper_allocated_margin,
-    m2_confidence: str, scaled_p99_fwd: float, scaled_evening_max: float,
-    scaled_evening_p99: float, scaled_p50_fwd: float, actual_peak_rev, seasonal_stress: float,
-    avail_self: float, avail_up: float, curtail: str, curtail_upper: str,
-    sim_res: dict, manual_overlay, trend_ratio=None,
+    bank: int,
+    op_cap: float,
+    unit_bank_cap: float,
+    n1_firm_cap: float,
+    flow_eval: dict,
+    upstream: dict,
+    fc_flow_signed,
+    is_downtown_core: bool,
+    is_downtown_underground: bool,
+    manual_overlay,
 ) -> dict:
     """
-    M1（一次系統・供給余力: 0〜100点）と M2（8,760h実潮流・空き余裕度: 0〜100点）を算出。
-    m2_confidence は 'dedicated_line' | 'upper_bounded' | 'voronoi_disagg' | 'csv_only' で
-    独立バッジとして保持し、確度の違いによる不当な一律上限キャップは行わない。
+    関電6.6kV変電所1件の厳格3区分判定（PASS / UNKNOWN / FAIL）を算出。
+    N-1必須(標準) と N-1非必須(1MW級・単機許容) の両判定を同時に返す。
     """
-    sim2_exc = sim_res.get("sim2mw_normal_exceed_hours")
-    sim2_o80 = sim_res.get("sim2mw_over80_hours")
-    sim2_o70 = sim_res.get("sim2mw_over70_hours")
-    sim2_n1 = sim_res.get("sim2mw_n1_exceed_hours")
+    kind = flow_eval["kind"]
+    agg = flow_eval.get("agg")
+    res_pad = float(flow_eval.get("residualPadMW") or 0.0)
+    alt_hrs = int(flow_eval.get("altSwitchHours") or 0)
+    is_mva = bool(flow_eval.get("isCurrentMva"))
+
+    peak_mw = float(agg["peakForwardMW"]) if agg else None
+    p999_mw = float(agg["p999ForwardMW"]) if agg else None
+    min_signed = float(agg["minSignedMW"]) if agg else None
+    nonzero_ratio = float(agg["nonzeroRatio"]) if agg else None
+    spike_anom = bool(agg.get("spikeAnomaly")) if agg else False
+
+    # 発電相殺リスク（AI Studio 落とし穴4）: 年間最小が-1.0MW未満、またはCSV予想潮流が負
+    gen_offset_warn = (
+        (min_signed is not None and min_signed < -1.0)
+        or (fc_flow_signed is not None and fc_flow_signed < -1.0)
+    )
+    reverse_offset_abs = abs(min(0.0, min_signed)) if (min_signed is not None and min_signed < -1.0) else 0.0
+
+    # バンク間偏りチェック（Claude 論点2: 最悪バンク ≒ 全体最大×1.3÷バンク数）
+    eff_peak = (peak_mw + res_pad) if peak_mw is not None else None
+    worst_bank_load = round((eff_peak * 1.3) / max(1, bank), 2) if eff_peak is not None else None
+    bank_imbalance_ok = (worst_bank_load + DC_LOAD_MVA <= unit_bank_cap * 0.85) if (worst_bank_load is not None and unit_bank_cap > 0) else None
+
+    # 予備線 / 0MW / 低負荷率 / 切替入れ替わりガード（Claude 穴8）
+    standby_code = ""
+    standby_label = ""
+    if agg is not None and kind in ("dedicated_mw", "mva_terminal", "flow_balance", "shared_inflow_sum"):
+        if peak_mw < 1.0:
+            standby_code = "unk_standby_zero"
+            standby_label = f"予備線/0MW疑い(年間最大{peak_mw}MW<1MW)"
+        elif nonzero_ratio < 0.80:
+            standby_code = "unk_standby_zero_stuck"
+            standby_label = f"常時開放/ゼロ張り付き(稼働率{nonzero_ratio*100:.0f}%<80%)"
+        elif kind != "shared_inflow_sum" and peak_mw < op_cap * 0.10:
+            standby_code = "unk_standby_low_lf"
+            standby_label = f"異常低負荷率({peak_mw}/{op_cap}MW<10%・切替線疑い)"
+        elif kind == "shared_inflow_sum" and peak_mw < op_cap * 0.10:
+            standby_code = "unk_standby_low_lf"
+            standby_label = f"共有線異常低負荷({peak_mw}/{op_cap}MW<10%・常時開点疑い)"
+        elif alt_hrs >= 10:
+            standby_code = "unk_alternating_switch"
+            standby_label = f"系統切替/入れ替わり検知({alt_hrs}h)"
+
+    def _run_with_n1_mode(require_n1: bool) -> dict:
+        # --- Step 1: 物理的に明確な FAIL（上流逼迫・極小設備・1バンク・送電線N-1超過） ---
+        if op_cap < 3.0:
+            return {
+                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_tiny_substation",
+                "label": f"極小変電所(運用{op_cap}MW<3MW)",
+                "m2Confidence": "fail_physical",
+            }
+        if require_n1 and bank <= 1:
+            return {
+                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_single_bank",
+                "label": "1バンク単独(N-1冗長なし)",
+                "m2Confidence": "fail_physical",
+            }
+        if require_n1 and bank >= 2 and n1_firm_cap < DC_LOAD_MVA:
+            return {
+                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_n1_cap_too_small",
+                "label": f"N-1実効容量不足({n1_firm_cap}MW<2.1MVA)",
+                "m2Confidence": "fail_physical",
+            }
+        if upstream.get("congested"):
+            return {
+                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_upstream_congested",
+                "label": f"上位系統逼迫({upstream.get('congestedReason')})",
+                "m2Confidence": "fail_upstream",
+            }
+        if require_n1 and upstream.get("supplyLineN1Failed"):
+            return {
+                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_line_n1_exceed",
+                "label": f"77kV供給送電線N-1不足({upstream.get('bottleneckName')})",
+                "m2Confidence": "fail_upstream",
+            }
+        if manual_overlay and manual_overlay.get("welcomeZoneStatus") == "tight":
+            return {
+                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_manual_tight",
+                "label": "手動登録: 系統逼迫(tight)",
+                "m2Confidence": "fail_upstream",
+            }
+
+        # --- Step 2: 予備線・計測不完全・都心部コアの UNKNOWN 隔離 ---
+        if kind == "unmeasurable":
+            inc = flow_eval.get("incompleteCode") or "no_actual_data"
+            code_map = {
+                "incomplete": "unk_circuit_incomplete",
+                "sign_undefined": "unk_sign_undefined",
+                "missing": "unk_no_line_actual",
+                "no_actual_data": "unk_no_actual_22_33kv",
+            }
+            c = code_map.get(inc, "unk_no_actual_data")
+            tier = "unknown_tier2_upstream_ok" if upstream.get("hasHeadroom") else "unknown_tier3_unverified"
+            lbl = (
+                f"上位は通過(個別未計測: {flow_eval.get('failReason')})"
+                if tier == "unknown_tier2_upstream_ok"
+                else f"計測不完全/未紐付({flow_eval.get('failReason')})"
+            )
+            return {"verdict": "UNKNOWN", "tier": tier, "code": c, "label": lbl, "m2Confidence": "unknown_tier2" if tier == "unknown_tier2_upstream_ok" else "unknown_unverified"}
+
+        if standby_code:
+            return {
+                "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified",
+                "code": standby_code, "label": standby_label, "m2Confidence": "unknown_unverified",
+            }
+
+        # --- Step 3: 直接実測（dedicated_mw / flow_balance）の厳格判定 ---
+        if kind in ("dedicated_mw", "flow_balance"):
+            # 異常大（>115%運用容量）は計測異常/未掲載分岐疑いとして UNKNOWN 隔離
+            if eff_peak > op_cap * 1.15:
+                return {
+                    "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified",
+                    "code": "unk_over_rated_mismatch",
+                    "label": f"計測値が変電所容量を超過({eff_peak:.1f}>{op_cap}MW・分岐疑い)",
+                    "m2Confidence": "unknown_unverified",
+                }
+            # 通常容量・N-1容量チェック（年間最大 p100 基準）
+            normal_ok = (eff_peak + DC_LOAD_MVA) <= (op_cap * 0.85)
+            normal_hard_exceed = (eff_peak + DC_LOAD_MVA) > op_cap
+            n1_ok = (not require_n1) or ((eff_peak + DC_LOAD_MVA) <= (n1_firm_cap * 0.90))
+            n1_hard_exceed = require_n1 and ((eff_peak + DC_LOAD_MVA) > n1_firm_cap)
+
+            # Claude #2: 瞬間スパイク/切替疑いガード（p100だけNGでp99.9なら収まる場合はFAILにせず要確認UNKNOWNへ）
+            if spike_anom and (not normal_ok or not n1_ok):
+                p999_eff = (p999_mw or 0.0) + res_pad
+                p999_normal_ok = (p999_eff + DC_LOAD_MVA) <= (op_cap * 0.85)
+                p999_n1_ok = (not require_n1) or ((p999_eff + DC_LOAD_MVA) <= (n1_firm_cap * 0.90))
+                if p999_normal_ok and p999_n1_ok:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified",
+                        "code": "unk_spike_check",
+                        "label": f"要確認(瞬間スパイク疑い: 最大{peak_mw}MW / p99.9={p999_mw}MW)",
+                        "m2Confidence": "unknown_unverified",
+                    }
+
+            if normal_hard_exceed:
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_capacity_exceed",
+                    "label": f"変電所容量超過(最大{eff_peak:.1f}+2.1>{op_cap}MW)",
+                    "m2Confidence": "fail_capacity",
+                }
+            if n1_hard_exceed:
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_n1_insufficient",
+                    "label": f"変電所N-1余力不足(最大{eff_peak:.1f}+2.1>{n1_firm_cap}MW)",
+                    "m2Confidence": "fail_capacity",
+                }
+            if not normal_ok:
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_high_util",
+                    "label": f"変電所高負荷(最大+2.1が運用85%超: {eff_peak:.1f}/{op_cap}MW)",
+                    "m2Confidence": "fail_capacity",
+                }
+            if not n1_ok:
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_n1_tight",
+                    "label": f"変電所N-1余裕狭小(最大+2.1がN-1の90%超: {eff_peak:.1f}/{n1_firm_cap}MW)",
+                    "m2Confidence": "fail_capacity",
+                }
+            # 大阪都心コアは PASS にせず UNKNOWN 隔離（Claude 穴9）
+            if is_downtown_core:
+                return {
+                    "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok",
+                    "code": "unk_downtown_core",
+                    "label": "大阪都心・地中/ネットワーク系統(要事前相談)",
+                    "m2Confidence": "unknown_tier2",
+                }
+            # PASS 認定！
+            if kind == "dedicated_mw":
+                return {
+                    "verdict": "PASS", "tier": "pass_dedicated_mw", "code": "pass_dedicated_mw",
+                    "label": "専用引込線MW実測PASS（N-1・送電線N-1・上流すべて通過）" if require_n1 else "専用引込線MW実測PASS（N-1非必須モード）",
+                    "m2Confidence": "dedicated_line",
+                }
+            return {
+                "verdict": "PASS", "tier": "pass_flow_balance", "code": "pass_flow_balance",
+                "label": f"収支計算PASS（残差+{res_pad}MW上乗せ後も余裕あり）",
+                "m2Confidence": "flow_balance",
+            }
+
+        # --- Step 4: 末端MVA上界（AI Studio 落とし穴3） ---
+        if kind == "mva_terminal":
+            normal_ok = (eff_peak + DC_LOAD_MVA) <= (op_cap * 0.75)
+            n1_ok = (not require_n1) or ((eff_peak + DC_LOAD_MVA) <= (n1_firm_cap * 0.80))
+            if normal_ok and n1_ok:
+                if is_downtown_core:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok",
+                        "code": "unk_downtown_core",
+                        "label": "大阪都心・地中/ネットワーク系統(要事前相談)",
+                        "m2Confidence": "unknown_tier2",
+                    }
+                return {
+                    "verdict": "PASS", "tier": "pass_mva_upper_bound", "code": "pass_mva_upper_bound",
+                    "label": f"末端MVA上限保証PASS（×1.00上界 {eff_peak:.1f}MVA・通常75%/N-1 80%以内）",
+                    "m2Confidence": "mva_upper_bound",
+                }
+            # MVA列は方向不明＋充電電流を含むため、超えても即FAILにはせずUNKNOWNへ
+            tier = "unknown_tier2_upstream_ok" if upstream.get("hasHeadroom") else "unknown_tier3_unverified"
+            return {
+                "verdict": "UNKNOWN", "tier": tier,
+                "code": "unk_mva_exceed_upper_bound",
+                "label": f"{'上位は通過(' if tier == 'unknown_tier2_upstream_ok' else ''}MVA上界値{eff_peak:.1f}MVAが上限保証基準超・要事前相談{')' if tier == 'unknown_tier2_upstream_ok' else ''}",
+                "m2Confidence": "unknown_tier2" if tier == "unknown_tier2_upstream_ok" else "unknown_unverified",
+            }
+
+        # --- Step 5: 共有全流入合算 / 親変圧器実績による厳格上限保証（6条件AND） ---
+        if kind in ("shared_inflow_sum", "parent_tr_upper"):
+            # 逆潮流（発電相殺）がある場合、最悪相殺加算しても収まる場合のみ上限保証認定（AI Studio 論点3 #6）
+            worst_upper = eff_peak + reverse_offset_abs
+            normal_ok = (worst_upper + DC_LOAD_MVA) <= (op_cap * 0.75)
+            n1_ok = (not require_n1) or ((worst_upper + DC_LOAD_MVA) <= (n1_firm_cap * 0.80))
+            bank_ok = (bank_imbalance_ok is not False)
+            if normal_ok and n1_ok and bank_ok:
+                if is_downtown_core:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok",
+                        "code": "unk_downtown_core",
+                        "label": "大阪都心・地中/ネットワーク系統(要事前相談)",
+                        "m2Confidence": "unknown_tier2",
+                    }
+                src_tag = "親変圧器上限保証" if kind == "parent_tr_upper" else "共有全流入上限保証"
+                return {
+                    "verdict": "PASS", "tier": "pass_upper_bounded", "code": "pass_upper_bounded",
+                    "label": f"{src_tag}PASS（全流最大{worst_upper:.1f}+2.1が通常75%/N-1 80%以内）",
+                    "m2Confidence": "upper_bounded",
+                }
+            # 上限保証は満たさない → ボロノイ按分せず誠実に UNKNOWN（上位通過ならTier2、そうでなければTier3）
+            tier = "unknown_tier2_upstream_ok" if upstream.get("hasHeadroom") else "unknown_tier3_unverified"
+            if flow_eval.get("dualEndDivergent"):
+                c = "unk_dual_end_diverge"
+                lbl = f"上位は通過(両端乖離Δp95={flow_eval['endDiffP95MW']}MW・個別未計測)" if tier == "unknown_tier2_upstream_ok" else f"両端乖離/共有線(個別未計測・要事前相談)"
+            elif kind == "parent_tr_upper":
+                c = "unk_parent_tr_shared"
+                lbl = "上位は通過(親77/22-33Tr余裕あり・個別6.6kV未計測)" if tier == "unknown_tier2_upstream_ok" else "親77/22-33Tr共有(個別6.6kV未計測・要事前相談)"
+            else:
+                c = "unk_shared_unproven"
+                lbl = "上位は通過(共有77kV線余裕あり・個別6.6kV未計測)" if tier == "unknown_tier2_upstream_ok" else "共有77kV線(個別6.6kV未計測・要事前相談)"
+            return {
+                "verdict": "UNKNOWN", "tier": tier, "code": c, "label": lbl,
+                "m2Confidence": "unknown_tier2" if tier == "unknown_tier2_upstream_ok" else "unknown_unverified",
+            }
+
+        return {
+            "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified",
+            "code": "unk_other", "label": "判定保留(要事前相談)", "m2Confidence": "unknown_unverified",
+        }
+
+    v_std = _run_with_n1_mode(require_n1=True)
+    v_non1 = _run_with_n1_mode(require_n1=False)
+
+    # PASS のみ実績ベース余力を算出（UNKNOWNは絶対にnull！ N-1非必須時の余力は別フィールドで保持）
+    est_fwd_margin = None
+    n1_margin = None
+    est_fwd_margin_non1 = None
+    margin_band = "unknown"
+    if v_non1["verdict"] == "PASS" and eff_peak is not None:
+        est_fwd_margin_non1 = round(max(0.0, op_cap - eff_peak), 1)
+
+    if v_std["verdict"] == "PASS":
+        raw_rem = op_cap - eff_peak
+        est_fwd_margin = round(max(0.0, raw_rem), 1)
+        n1_margin = 0.0 if bank <= 1 else round(max(0.0, min(est_fwd_margin, n1_firm_cap - eff_peak)), 1)
+        # 2.1MVA差し引き後の実余力で3段階（Claude 論点3: >=5MW 余裕 / 0〜5MW ギリギリ / <0 NG）
+        post_2mw_rem = min(op_cap - (eff_peak + DC_LOAD_MVA), (n1_firm_cap - (eff_peak + DC_LOAD_MVA)) if bank >= 2 else (op_cap - (eff_peak + DC_LOAD_MVA)))
+        margin_band = "ample" if post_2mw_rem >= 5.0 else ("tight" if post_2mw_rem >= 0.0 else "ng")
+    elif v_std["verdict"] == "FAIL":
+        margin_band = "ng"
+        if kind in ("dedicated_mw", "flow_balance") and eff_peak is not None:
+            est_fwd_margin = round(max(0.0, op_cap - eff_peak), 1)
+            n1_margin = 0.0 if bank <= 1 else round(max(0.0, min(est_fwd_margin, n1_firm_cap - eff_peak)), 1)
+        elif bank <= 1:
+            n1_margin = 0.0
+
+    return {
+        "verdict": v_std["verdict"],
+        "verdictTier": v_std["tier"],
+        "verdictReasonCode": v_std["code"],
+        "verdictReasonLabel": v_std["label"],
+        "m2Confidence": v_std["m2Confidence"],
+        "verdictNoN1": v_non1["verdict"],
+        "verdictNoN1Tier": v_non1["tier"],
+        "verdictNoN1ReasonCode": v_non1["code"],
+        "verdictNoN1ReasonLabel": v_non1["label"],
+        "estForwardMarginMW": est_fwd_margin,
+        "estForwardMarginNoN1MW": est_fwd_margin_non1,
+        "n1MarginMW": n1_margin,
+        "marginBand": margin_band,
+        "genOffsetWarning": gen_offset_warn,
+        "worstBankLoadMW": worst_bank_load,
+        "bankImbalanceOk": bank_imbalance_ok,
+        "isDowntownCore": is_downtown_core,
+        "isDowntownUnderground": is_downtown_underground,
+        "isSmallSubstation": op_cap < 10.0,
+        "isCurrentMva": is_mva,
+    }
+
+
+def compute_module_scores_v2(
+    *,
+    verdict_info: dict,
+    bank: int,
+    op_cap: float,
+    unit_bank_cap: float,
+    n1_firm_cap: float,
+    upstream: dict,
+    sibling_count: int,
+    agg: dict,
+    residual_pad_mw: float,
+    sim_res: dict,
+    manual_overlay,
+    trend_ratio=None,
+) -> dict:
+    """
+    v2.0 参考スコア算出（PASSのみ参考スコアを算出、UNKNOWN/FAILは None）。
+    ・FCFS統一: 兄弟数による減点・キャップ・縮小を完全廃止！
+    ・発電側空容量・N-1電制可否をプラス評価に一切使わない！
+    ・年間最大(p100)ベースで一貫計算。
+    """
+    verdict = verdict_info["verdict"]
+    m2_conf = verdict_info["m2Confidence"]
+    est_m = verdict_info["estForwardMarginMW"]
+    n1_m = verdict_info["n1MarginMW"]
+    v_label = verdict_info["verdictReasonLabel"]
+
+    # UNKNOWN / FAIL はスコアを None に統一（偽の精度印象を防止・Claude & AI Studio 確定仕様）
+    if verdict != "PASS" or agg is None or est_m is None:
+        m2_status = "fail" if verdict == "FAIL" else ("upper_pass" if verdict_info["verdictTier"] == "unknown_tier2_upstream_ok" else "unknown")
+        return {
+            "modules": {"m1": None, "m2": None, "m3": None, "m4": None, "m5": None, "m6": None},
+            "m2Status": m2_status,
+            "m2Confidence": m2_conf,
+            "nightPeakMaxUtil": None,
+            "nightP99Util": None,
+            "nightN1Util": None,
+            "spikeSuspected": bool(agg.get("spikeAnomaly")) if agg else False,
+            "m2Capped35": False,
+            "n1RiskFlag": "single_bank" if bank <= 1 else ("ng" if verdict == "FAIL" else "unknown"),
+            "gridBottleneckIndex": None,
+            "gridBottleneckModule": verdict,
+            "gridBottleneckReason": v_label,
+            "bottleneckIndex": None,
+            "bottleneckModule": verdict,
+            "bottleneckReason": v_label,
+            "infraEvaluated": False,
+            "infraMetrics": None,
+            "opportunityIndex": None,
+            "potentialIndex": None,
+            "moduleDetails": {"m1": None, "m2": None, "m3": None, "m4": None},
+        }
+
+    # === PASS のみ参考スコア（並べ替え用の便宜指標） ===
+    eff_peak = float(agg["peakForwardMW"]) + residual_pad_mw
+    night_max = float(agg["nightMax19to23MW"]) + residual_pad_mw
+    p50_fwd = float(agg["p50ForwardMW"]) + residual_pad_mw
+    stress = float(agg["seasonalStress"])
+    sim2_exc = int(sim_res.get("sim2mw_normal_exceed_hours") or 0)
+    sim2_o80 = int(sim_res.get("sim2mw_over80_hours") or 0)
+    sim2_o70 = int(sim_res.get("sim2mw_over70_hours") or 0)
+    sim2_n1 = int(sim_res.get("sim2mw_n1_exceed_hours") or 0)
     sim2_min_m = sim_res.get("sim2mw_min_margin_mw")
 
-    # === M1：一次系統・供給余力（0〜100点 連続→1点刻み） ===
-    if est_fwd_margin <= 0.0:
-        m1_margin = 0.0
-    elif est_fwd_margin < 2.0:
-        m1_margin = (est_fwd_margin / 2.0) * 6.0
-    elif est_fwd_margin < 10.0:
-        m1_margin = 6.0 + (((est_fwd_margin - 2.0) / 8.0) ** 0.82) * 14.0
+    # M1: 一次系統・供給余力（FCFS統一: 兄弟減点ゼロ・発電空ボーナスゼロ）
+    if est_m <= 2.1:
+        m1_margin = 4.0
+    elif est_m < 10.0:
+        m1_margin = 6.0 + (((est_m - 2.1) / 7.9) ** 0.85) * 16.0
     else:
-        m1_margin = 20.0 + 12.0 * min(1.0, math.log1p(est_fwd_margin - 10.0) / math.log1p(35.0))
+        m1_margin = 22.0 + 14.0 * min(1.0, math.log1p(est_m - 10.0) / math.log1p(35.0))
 
-    margin_ratio_2mw = (sim2_min_m / op_cap) if (sim2_min_m is not None and op_cap > 0) else max(0.0, est_fwd_margin - 2.0) / max(1.0, op_cap)
-    m1_ratio = 14.0 * max(0.0, min(1.0, (margin_ratio_2mw - 0.08) / 0.48))
+    margin_ratio = (sim2_min_m / op_cap) if (sim2_min_m is not None and op_cap > 0) else max(0.0, est_m - DC_LOAD_MVA) / max(1.0, op_cap)
+    m1_ratio = 16.0 * max(0.0, min(1.0, (margin_ratio - 0.08) / 0.45))
 
-    if bank <= 1:
-        m1_n1 = 0.0
+    b_base = 8.0 if bank >= 4 else (7.0 if bank == 3 else 4.0)
+    n1_val = float(n1_m or 0.0)
+    n1_pts = (n1_val / 5.0) * 6.0 if n1_val < 5.0 else 6.0 + 5.0 * min(1.0, math.log1p(n1_val - 5.0) / math.log1p(25.0))
+    m1_n1 = b_base + n1_pts
+
+    m1_unit = 10.0 * max(0.0, min(1.0, 1.0 - max(0.0, (DC_LOAD_MVA / max(1.0, unit_bank_cap) - 0.08) / 0.28)))
+
+    up_util = upstream.get("maxUtilPct")
+    if up_util is not None:
+        m1_upper = 19.0 if up_util <= 38.0 else (0.0 if up_util >= 85.0 else 19.0 * (1.0 - (up_util - 38.0) / 47.0))
     else:
-        b_base = 8.0 if bank >= 4 else (7.0 if bank == 3 else 3.5)
-        n1_pts = 0.0 if n1_margin <= 0.0 else ((n1_margin / 5.0) * 5.5 if n1_margin < 5.0 else 5.5 + 4.5 * min(1.0, math.log1p(n1_margin - 5.0) / math.log1p(25.0)))
-        m1_n1 = b_base + n1_pts
+        m1_upper = 14.0
 
-    m1_unit = 10.0 * max(0.0, min(1.0, 1.0 - max(0.0, (2.0 / max(1.0, unit_bank_cap) - 0.08) / 0.28)))
-
-    if upper_actual_util_pct is not None:
-        up_base = 26.0 if upper_actual_util_pct <= 38.0 else (0.0 if upper_actual_util_pct >= 88.0 else 26.0 * (1.0 - (upper_actual_util_pct - 38.0) / 50.0))
-        if upper_sim2_exceed_hours > 0:
-            up_base = max(0.0, up_base - min(10.0, 3.0 + math.log1p(upper_sim2_exceed_hours) * 1.6))
-    elif upper_inferred_by_distance and inferred_upper_util_pct is not None:
-        raw_inf = 26.0 if inferred_upper_util_pct <= 38.0 else (0.0 if inferred_upper_util_pct >= 88.0 else 26.0 * (1.0 - (inferred_upper_util_pct - 38.0) / 50.0))
-        up_base = min(22.0, 18.0 * 0.35 + raw_inf * 0.65)
-    else:
-        up_base = 20.0 if upper_status == "ample" else (14.0 if upper_status == "moderate" else 0.0)
-
-    # 関電固有の上位系制約シグナル（当該空容量>0なのに上位考慮空容量=0、または上位系出力制御対象）
-    upper_csv_pen = 0.0
-    if avail_self > 0.0 and avail_up <= 0.0:
-        upper_csv_pen += 4.0
-    if "対象" in (curtail_upper or ""):
-        upper_csv_pen += 3.0
-
-    sib_pen = 0.0 if sibling_count <= 1 else ((sibling_count - 1) * 2.5 if sibling_count <= 4 else (9.0 + (sibling_count - 4) * 1.1 if sibling_count <= 9 else (15.0 + min(6.0, (sibling_count - 9) * 0.3) if sibling_count <= 29 else 22.0)))
-    if upper_allocated_margin is not None and upper_allocated_margin < 3.0:
-        sib_pen += 6.0
-    m1_upper = max(0.0, up_base - sib_pen - upper_csv_pen)
     m1_raw = m1_margin + m1_ratio + m1_n1 + m1_unit + m1_upper
-
-    ov_bonus, ov_pen, ov_warn = 0.0, 0.0, ""
+    ov_bonus = ov_pen = 0.0
     if manual_overlay:
-        wz = manual_overlay.get("welcomeZoneStatus", "unknown")
-        bess = int(manual_overlay.get("competingBessCount", 0) or 0)
-        if wz == "early":
+        if manual_overlay.get("welcomeZoneStatus") == "early":
             ov_bonus = 2.0
             m1_raw += ov_bonus
-        elif wz == "conditional":
+        elif manual_overlay.get("welcomeZoneStatus") == "conditional":
             ov_pen += 6.0
-        elif wz == "tight":
-            ov_warn = "需要側公式情報:tight(余力逼迫)"
+        bess = int(manual_overlay.get("competingBessCount", 0) or 0)
         if bess >= 1:
             ov_pen += min(24.0, bess * 8.0)
-            ov_warn = f"{ov_warn} / " * bool(ov_warn) + f"先行BESS競合({bess}件)"
-        if manual_overlay.get("competingDcNote"):
-            ov_pen += 5.0
-            ov_warn = f"{ov_warn} / " * bool(ov_warn) + "周辺DC競合あり"
         m1_raw = max(0.0, m1_raw - ov_pen)
+
     m1_before_cap = min(100.0, m1_raw)
-    m1_raw = m1_before_cap
-
     m1_cap_reason = ""
-    def cap_m1(lim, reason):
-        nonlocal m1_raw, m1_cap_reason
-        if m1_raw > lim:
-            m1_raw = lim
-            if not m1_cap_reason:
-                m1_cap_reason = reason
-
-    if bank <= 1: cap_m1(35.0, "1バンク構成(N-1冗長なし)")
-    if est_fwd_margin < 2.0: cap_m1(35.0, f"厳格順潮流空き不足({est_fwd_margin}MW)")
-    if upper_status == "tight": cap_m1(35.0, "上位系統逼迫または兄弟按分限界")
-    if manual_overlay and manual_overlay.get("welcomeZoneStatus") == "tight": cap_m1(35.0, "需要側公式情報(ウェルカムゾーンtight)")
-    if n1_margin < 1.0: cap_m1(42.0, f"N-1実効空き不足({n1_margin}MW)")
-    if upper_allocated_margin is not None and upper_allocated_margin < 1.5: cap_m1(50.0, f"上位按分上限逼迫({upper_allocated_margin}MW)")
-    if manual_overlay and int(manual_overlay.get("competingBessCount", 0) or 0) >= 2: cap_m1(55.0, f"先行BESS複数競合({manual_overlay['competingBessCount']}件)")
-    if sibling_count >= 30: cap_m1(64.0, f"上位系統大規模相乗り(兄弟{sibling_count}件・上限64点)")
-    elif upper_allocated_margin is not None and upper_allocated_margin < 3.0: cap_m1(68.0, f"上位按分上限狭小({upper_allocated_margin}MW)")
-    elif sibling_count >= 10: cap_m1(74.0, f"上位系統多数相乗り(兄弟{sibling_count}件・Sランク不可)")
-    elif sibling_count >= 5: cap_m1(79.0, f"上位系統相乗り注意(兄弟{sibling_count}件・上限79点)")
+    if verdict_info["isSmallSubstation"] and m1_raw > 72.0:
+        m1_raw, m1_cap_reason = 72.0, f"小規模変電所(運用{op_cap}MW<10MW)"
+    if verdict_info["bankImbalanceOk"] is False and m1_raw > 74.0:
+        m1_raw, m1_cap_reason = 74.0, f"バンク偏り警戒(最悪バンク{verdict_info['worstBankLoadMW']}MW)"
     m1 = int(round(max(0.0, min(100.0, m1_raw))))
 
-    # === M2：8,760h直接/空間推計シミュ ＆ 実潮流ダイナミクス（0〜100点・確度と分離） ===
-    m2_detail, n_max_pct, n_p99_pct, n_n1_pct = {}, None, None, None
-    spike, cap35, n1_flag = False, False, ("ok" if bank >= 2 else "single_bank")
-    has_hourly = (m2_confidence in ("dedicated_line", "upper_bounded", "voronoi_disagg")) and (sim_res.get("simHours", 0) >= 24)
+    # M2: 8,760h実測ダイナミクス（年間最大ベース・発電空ボーナスゼロ）
+    a_u = eff_peak / max(1.0, op_cap)
+    n_u = night_max / max(1.0, op_cap)
+    nn1_u = (night_max / max(1.0, n1_firm_cap)) if (bank >= 2 and n1_firm_cap > 0) else 1.20
+    p50_u = p50_fwd / max(1.0, op_cap)
 
-    if has_hourly:
-        m2_status = "measured" if m2_confidence in ("dedicated_line", "upper_bounded") else "spatial_est"
-        a_u = scaled_p99_fwd / max(1.0, op_cap)
-        n_u = scaled_evening_p99 / max(1.0, op_cap)
-        nm_u = scaled_evening_max / max(1.0, op_cap)
-        nn1_u = (scaled_evening_p99 / max(1.0, n1_firm_cap)) if (bank >= 2 and n1_firm_cap > 0) else 1.20
-        p50_u = scaled_p50_fwd / max(1.0, op_cap)
-        n_max_pct, n_p99_pct, n_n1_pct = round(nm_u * 100, 1), round(n_u * 100, 1), round(nn1_u * 100, 1)
-        spike = (nm_u - n_u) >= 0.15
+    annual_pts = 36.0 if a_u <= 0.25 else (0.0 if a_u >= 0.85 else 36.0 * (1.0 - (a_u - 0.25) / 0.60))
+    night_pts = 26.0 if n_u <= 0.22 else (0.0 if n_u >= 0.85 else 26.0 * (1.0 - (n_u - 0.22) / 0.63))
 
-        annual_pts = 30.0 if a_u <= 0.25 else (0.0 if a_u >= 0.88 else 30.0 * (1.0 - (a_u - 0.25) / 0.63))
-        night_pts = 25.0 if n_u <= 0.22 else (0.0 if n_u >= 0.85 else 25.0 * (1.0 - (n_u - 0.22) / 0.63))
+    sim_pts = 24.0
+    if sim2_exc > 0:
+        sim_pts -= min(24.0, 12.0 + math.log1p(sim2_exc) * 4.0)
+    if sim2_o80 > 0:
+        sim_pts -= min(18.0, ((sim2_o80 / 400.0) ** 0.65) * 16.0)
+    if sim2_o70 > 200:
+        sim_pts -= min(4.0, ((sim2_o70 - 200) / 1000.0) * 4.0)
+    if sim2_min_m is not None and sim2_min_m < 5.0:
+        sim_pts -= min(8.0, max(0.0, (5.0 - sim2_min_m) * 1.6))
+    sim_pts = max(0.0, sim_pts)
 
-        sim_pts, eh, o80, o70 = 22.0, int(sim2_exc or 0), int(sim2_o80 or 0), int(sim2_o70 or 0)
-        if eh > 0: sim_pts -= min(22.0, 10.0 + math.log1p(eh) * 4.0)
-        if o80 > 0: sim_pts -= min(20.0, ((o80 / 400.0) ** 0.65) * 18.0)
-        if o70 > 200: sim_pts -= min(5.0, ((o70 - 200) / 1000.0) * 5.0)
-        if sim2_min_m is not None and sim2_min_m < 4.0: sim_pts -= min(8.0, max(0.0, (4.0 - sim2_min_m) * 2.0))
-        sim_pts = max(0.0, sim_pts)
+    p50_pts = 8.0 * max(0.0, min(1.0, (0.68 - p50_u) / 0.48))
+    sea_pts = 6.0 * max(0.0, min(1.0, (1.55 - stress) / 0.50))
 
-        p50_pts = 7.0 * max(0.0, min(1.0, (0.68 - p50_u) / 0.48))
-        sea_pts = 6.0 * max(0.0, min(1.0, (1.55 - seasonal_stress) / 0.50))
+    m2_raw = annual_pts + night_pts + sim_pts + p50_pts + sea_pts
+    trend_pen = 0.0
+    if trend_ratio is not None and trend_ratio >= 1.20:
+        trend_pen = min(6.0, (trend_ratio - 1.20) * 20.0)
+        m2_raw = max(0.0, m2_raw - trend_pen)
+    n1_pen = 0.0
+    n1_flag = "ok"
+    if sim2_n1 > 0:
+        n1_pen, n1_flag = min(10.0, 3.0 + math.log1p(sim2_n1) * 1.5), "caution"
+        m2_raw = max(0.0, m2_raw - n1_pen)
 
-        if n_u > 0.70 or eh > 0 or o80 >= 100:
-            rev_bonus = 0.0
-        else:
-            rev_bonus = min(10.0, min(6.5, (float(actual_peak_rev or 0.0) / max(1.0, op_cap)) * 12.0) + 2.5 * max(0.0, min(1.0, (10.0 - avail_self) / 10.0)) + (1.0 if "有" in curtail else 0.0))
+    m2_before_cap = min(100.0, m2_raw)
+    m2_cap_reason = ""
+    if verdict_info["genOffsetWarning"] and m2_raw > 78.0:
+        m2_raw, m2_cap_reason = 78.0, "発電相殺注意(夜間ピーク要確認)"
+    m2 = int(round(max(0.0, min(100.0, m2_raw))))
 
-        m2_raw = annual_pts + night_pts + sim_pts + p50_pts + sea_pts + rev_bonus
-        m2_cap_reason = ""
-
-        # 上位送電線自体が+2MWで超過している場合は物理的に減点（空間推計でも上流詰まりは確実に反映）
-        if upper_sim2_exceed_hours > 0:
-            up_pen = min(18.0, 6.0 + math.log1p(upper_sim2_exceed_hours) * 2.5)
-            m2_raw = max(0.0, m2_raw - up_pen)
-
-        # 過去複数年トレンドで急成長（+20%超）している共有送電線は軽微な注意減点
-        trend_pen = 0.0
-        if trend_ratio is not None and trend_ratio >= 1.20:
-            trend_pen = min(6.0, (trend_ratio - 1.20) * 20.0)
-            m2_raw = max(0.0, m2_raw - trend_pen)
-
-        n1_pen, n1_eh = 0.0, int(sim2_n1 or 0)
-        if bank <= 1:
-            n1_pen, n1_flag = 15.0, "single_bank"
-            m2_raw = max(0.0, m2_raw - 15.0)
-        elif n1_eh > 200 or nn1_u > 1.10:
-            n1_pen, n1_flag = 10.0, "overload"
-            m2_raw = max(0.0, m2_raw - 10.0)
-        elif n1_eh > 30 or nn1_u > 1.00:
-            n1_pen, n1_flag = 6.0, "caution"
-            m2_raw = max(0.0, m2_raw - 6.0)
-        elif n1_eh > 0 or nn1_u > 0.95:
-            n1_pen, n1_flag = 3.0, "caution"
-            m2_raw = max(0.0, m2_raw - 3.0)
-
-        m2_before_cap = min(100.0, m2_raw)
-        if bank <= 1 and m2_raw > 45.0:
-            m2_raw, m2_cap_reason = 45.0, "1バンク構成(上限45点)"
-        if eh >= 5 and m2_raw > 40.0:
-            m2_raw, m2_cap_reason = 40.0, f"+2MW通常超過{eh}h(上限40点)"
-        elif eh >= 1 and m2_raw > 55.0:
-            m2_raw, m2_cap_reason = 55.0, f"+2MW通常超過{eh}h(上限55点)"
-        if o80 >= 500 and m2_raw > 45.0:
-            m2_raw, m2_cap_reason = 45.0, f"慢性混雑80%超{o80}h(上限45点)"
-        elif o80 >= 100 and m2_raw > 68.0:
-            m2_raw, m2_cap_reason = 68.0, f"慢性混雑80%超{o80}h(上限68点)"
-        if n_u > 0.85:
-            m2_raw, cap35 = min(m2_raw, 35.0), True
-            m2_cap_reason = f"夜間負荷{n_p99_pct}%>85%(上限35点)"
-
-        m2 = int(round(max(0.0, min(100.0, m2_raw))))
-        m2_detail = {
-            "annualP99UtilPct": round(a_u * 100, 1), "nightP99UtilPct": n_p99_pct,
-            "nightPeakMaxUtilPct": n_max_pct, "nightN1UtilPct": n_n1_pct,
-            "spikeSuspected": spike, "n1RiskFlag": n1_flag, "n1Penalty": n1_pen,
-            "trendPenalty": round(trend_pen, 1), "trendRatio": trend_ratio,
-            "m2Capped35": cap35, "p50UtilPct": round(p50_u * 100, 1),
-            "annualPts": round(annual_pts, 1), "nightPts": round(night_pts, 1),
-            "sim2mwPts": round(sim_pts, 1), "baseSeasonPts": round(p50_pts + sea_pts, 1),
-            "reverseBonus": round(rev_bonus, 1), "rawSum": round(m2_before_cap, 1), "capReason": m2_cap_reason,
-        }
-    else:
-        # CSV推計（トポロジー上8,760h紐付け不可の例外: 確度バッジ 'csv_only' で明確に分離しつつ空き率ベースで評価）
-        m2_status = "csv_only"
-        mr = est_fwd_margin / max(1.0, op_cap)
-        base_est = 25.0 + min(55.0, mr * 165.0)
-        if bank <= 1 or est_fwd_margin < 2.0:
-            base_est = min(base_est, 35.0)
-        elif upper_actual_util_pct is not None:
-            # 近傍77/22 or 77/33の負荷率を参考反映
-            up_adj = 85.0 - max(0.0, upper_actual_util_pct - 35.0) * 1.1
-            base_est = base_est * 0.5 + max(20.0, min(85.0, up_adj)) * 0.5
-        m2 = int(round(max(15.0, min(80.0, base_est))))
-        m2_detail = {"estMarginRatioPct": round(mr * 100, 1), "upperRefUtilPct": upper_actual_util_pct}
-
-    if m1 <= m2:
-        bn_idx, bn_mod = m1, "M1"
-        if m1_cap_reason: bn_reason = f"M1(一次系統): {m1_cap_reason}"
-        elif ov_warn: bn_reason = f"M1(一次系統): {ov_warn}"
-        elif sibling_count >= 4: bn_reason = f"M1(一次系統): 上位系統の兄弟相乗り競合({sibling_count}件)"
-        elif upper_inferred_by_distance and (inferred_upper_util_pct or 0) >= 80.0: bn_reason = f"M1(一次系統): 最寄り上位変電所負荷高({inferred_upper_util_pct}%・距離参考)"
-        else: bn_reason = f"M1(一次系統): 空き({est_fwd_margin}MW)・単機({unit_bank_cap}MW)・上位制約"
-    else:
-        bn_idx, bn_mod = m2, "M2"
-        if m2_status == "csv_only": bn_reason = "M2(実潮流): CSV容量推計（8,760h紐付けなし・確度低）"
-        elif cap35: bn_reason = f"M2(実潮流): 夜間実質ピーク負荷率超過({n_p99_pct}%>85%・上限35点)"
-        elif (sim2_exc or 0) > 0: bn_reason = f"M2(実潮流): +2MW上乗せで通常運用容量超過({sim2_exc}時間/年)"
-        elif (sim2_o80 or 0) >= 100: bn_reason = f"M2(実潮流): +2MW上乗せで慢性混雑80%超({sim2_o80}時間/年)"
-        else: bn_reason = f"M2(実潮流): 年間/夜間実質ピーク負荷({n_p99_pct}%)・慢性混雑・季節制約"
+    bn_idx = min(m1, m2)
+    bn_mod = "M1" if m1 <= m2 else "M2"
+    bn_reason = (
+        f"M1(一次系統): {m1_cap_reason}" if (bn_mod == "M1" and m1_cap_reason)
+        else (f"M2(実潮流): {m2_cap_reason}" if (bn_mod == "M2" and m2_cap_reason) else v_label)
+    )
 
     return {
         "modules": {"m1": m1, "m2": m2, "m3": None, "m4": None, "m5": None, "m6": None},
-        "m2Status": m2_status, "m2Confidence": m2_confidence,
-        "nightPeakMaxUtil": n_max_pct, "nightP99Util": n_p99_pct, "nightN1Util": n_n1_pct,
-        "spikeSuspected": spike, "m2Capped35": cap35, "n1RiskFlag": n1_flag,
-        "gridBottleneckIndex": bn_idx, "gridBottleneckModule": bn_mod, "gridBottleneckReason": bn_reason,
-        "bottleneckIndex": bn_idx, "bottleneckModule": bn_mod, "bottleneckReason": bn_reason,
-        "infraEvaluated": False, "infraMetrics": None,
-        "opportunityIndex": None, "potentialIndex": round((m1 + m2) / 2.0, 1),
+        "m2Status": "measured",
+        "m2Confidence": m2_conf,
+        "nightPeakMaxUtil": round(n_u * 100, 1),
+        "nightP99Util": round((float(agg["eveningP99MW"]) + residual_pad_mw) / max(1.0, op_cap) * 100, 1),
+        "nightN1Util": round(nn1_u * 100, 1),
+        "spikeSuspected": bool(agg.get("spikeAnomaly")),
+        "m2Capped35": False,
+        "n1RiskFlag": n1_flag,
+        "gridBottleneckIndex": bn_idx,
+        "gridBottleneckModule": bn_mod,
+        "gridBottleneckReason": bn_reason,
+        "bottleneckIndex": bn_idx,
+        "bottleneckModule": bn_mod,
+        "bottleneckReason": bn_reason,
+        "infraEvaluated": False,
+        "infraMetrics": None,
+        "opportunityIndex": None,
+        "potentialIndex": round((m1 + m2) / 2.0, 1),
         "moduleDetails": {
             "m1": {
-                "marginPts": round(m1_margin, 1), "marginRatioPts": round(m1_ratio, 1),
-                "n1Pts": round(m1_n1, 1), "unitBankPts": round(m1_unit, 1),
-                "upperBasePts": round(up_base, 1), "sibPenalty": round(sib_pen, 1),
-                "upperCsvPenalty": round(upper_csv_pen, 1),
+                "marginPts": round(m1_margin, 1),
+                "marginRatioPts": round(m1_ratio, 1),
+                "n1Pts": round(m1_n1, 1),
+                "unitBankPts": round(m1_unit, 1),
+                "upperBasePts": round(m1_upper, 1),
+                "sibPenalty": 0.0,
+                "upperCsvPenalty": 0.0,
                 "upperPts": round(m1_upper, 1),
-                "overlayBonus": round(ov_bonus, 1), "overlayPenalty": round(ov_pen, 1),
-                "rawSum": round(m1_before_cap, 1), "capReason": m1_cap_reason,
+                "overlayBonus": round(ov_bonus, 1),
+                "overlayPenalty": round(ov_pen, 1),
+                "rawSum": round(m1_before_cap, 1),
+                "capReason": m1_cap_reason,
             },
-            "m2": m2_detail,
+            "m2": {
+                "annualMaxUtilPct": round(a_u * 100, 1),
+                "annualP99UtilPct": round((float(agg["p99ForwardMW"]) + residual_pad_mw) / max(1.0, op_cap) * 100, 1),
+                "nightMax19to23UtilPct": round(n_u * 100, 1),
+                "nightN1UtilPct": round(nn1_u * 100, 1),
+                "spikeSuspected": bool(agg.get("spikeAnomaly")),
+                "n1RiskFlag": n1_flag,
+                "n1Penalty": round(n1_pen, 1),
+                "trendPenalty": round(trend_pen, 1),
+                "trendRatio": trend_ratio,
+                "p50UtilPct": round(p50_u * 100, 1),
+                "annualPts": round(annual_pts, 1),
+                "nightPts": round(night_pts, 1),
+                "sim2mwPts": round(sim_pts, 1),
+                "baseSeasonPts": round(p50_pts + sea_pts, 1),
+                "reverseBonus": 0.0,
+                "rawSum": round(m2_before_cap, 1),
+                "capReason": m2_cap_reason,
+            },
             "m3": None,
             "m4": None,
         },
@@ -344,12 +608,10 @@ def compute_module_scores(
 
 
 def apply_infra_bottleneck(item: dict, infra_res: dict):
-    """確定座標変電所に対し、M3(通信・道路冗長)とM4(工業・平地適性)を統合し総合bottleneckIndexを確定"""
+    """確定座標変電所に対し、M3(通信・道路冗長)とM4(工業・平地適性)を統合（PASSのみ総合BNを算出、UNKNOWN/FAILは土地指標を独立併記）"""
     if not infra_res:
         item["infraEvaluated"] = False
         return
-    m1 = int(item["modules"]["m1"])
-    m2 = int(item["modules"]["m2"])
     m3 = int(infra_res["m3"])
     m4 = int(infra_res["m4"])
 
@@ -359,7 +621,14 @@ def apply_infra_bottleneck(item: dict, infra_res: dict):
     item["moduleDetails"]["m3"] = infra_res["m3Detail"]
     item["moduleDetails"]["m4"] = infra_res["m4Detail"]
     item["infraMetrics"] = infra_res["infraMetrics"]
+    item["landBottleneckIndex"] = min(m3, m4)
 
+    # UNKNOWN / FAIL は点数を作らず、土地スコア(M3/M4)のみ独立保持（Claude 確認2）
+    if item.get("verdict") != "PASS" or item["modules"].get("m1") is None or item["modules"].get("m2") is None:
+        return
+
+    m1 = int(item["modules"]["m1"])
+    m2 = int(item["modules"]["m2"])
     grid_bn = int(item["gridBottleneckIndex"])
     final_bn = min(m1, m2, m3, m4)
     item["bottleneckIndex"] = final_bn

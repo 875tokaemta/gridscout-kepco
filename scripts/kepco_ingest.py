@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """
-関西電力送配電（KEPCO）公式データ自動取得・有向トポロジーグラフ復元・8,760h潮流実績解析エンジン
-- 空容量CSV 5種（154kV未満/以上 変圧器・送電線・フェンス）を自動取得
-- 送電線CSVの「潮流正方向（例: 北R→北V, BD→北A）」から変電所Noベースの有向系統グラフを復元
-- 8,760h潮流実績CSV 4種（ローカル送電線・ローカル変圧器・基幹送電線・基幹変圧器）を解析し、
-  各6.6kV配電用変電所へ「専用引込線(実測) / 共有ローカル線 / 直上変圧器」の階層で紐付け
+関西電力送配電（KEPCO）公式データ自動取得・有向トポロジーグラフ復元・厳格8,760h潮流実績解析エンジン (v2.0)
+【v2.0 厳格監査仕様】
+1. 欠測（空欄/"-"）は0埋めせず NaN を維持し、1L+2L合算・複数流入合算・収支計算のすべてで片側欠測時刻を無効化。
+   年間欠測率 > 5% または回線不完全（2回線なのに1Lのみ等）は circuit_incomplete として UNKNOWN へ隔離。
+2. 列単位の「19〜22時中央値による符号自動反転」を完全廃止。CSVの公式「潮流正方向（A→B）」のみで物理方向を決定。
+   潮流正方向が「＊」（電流値ベースMVA）の列は ×0.95 縮小を完全廃止し abs(v) * 1.00（安全な上界）のまま保持。
+3. 同一送電線に両端計測列（送電端/受電端）がある場合は二重計上を厳禁し、同時刻差分 p95(|A-B|) を検証。
+   乖離 > 2.0MW の送電線は途中分岐/発電/特高負荷ありとみなし dedicated_line を禁止、保守上界 max(A,B) のみ使用。
+4. 0MW予備線・極小負荷（木川型）・切替入れ替わり線を多層検知（max<1MW / 負荷率<10% / 非ゼロ率<80% / 入れ替わり）。
+5. 収支計算（入−出）は「全線MW公式矢印列（＊禁止）」「通過潮流<=運用容量×2.0」「異常負値(<-1MW)なし」「構内上位Tr整合」
+   の全4条件＋残差マージン上乗せで厳格判定。
+6. 77kV送電線「運用容量値」は現物CSV検証済のとおり2回線以上で既にN-1（1回線定格）のため二重割り（N-2）を行わない。
 """
 from array import array
 import csv
 import io
+import math
 import os
 import re
 import sys
@@ -49,6 +57,15 @@ BROWSER_HEADERS = {
 DATE_TIME_RE = re.compile(r"^\s*(20\d{2})[/\-年](\d{1,2})[/\-月](\d{1,2})日?(?:\s+(\d{1,2})[:：時])?")
 ARROW_RE = re.compile(r"\s*(?:→|->|⇒|－＞)\s*")
 PAREN_STATION_RE = re.compile(r"^([^\s(（]+?)\s*[\(（]([^\)）]+)[\)）]")
+CIRCUIT_NUM_RE = re.compile(r"^(\d+)L$", re.I)
+CIRCUIT_SUM_RE = re.compile(r"^(\d+)回線合計$")
+STATION_SUFFIX_RE = re.compile(r"(?:配電用変電所|変電所|開閉所|発電所|変電|変|開|\(.*?\)|（.*?）)$")
+
+NAN = float("nan")
+MAX_MISSING_RATIO = 0.05
+MIN_VALID_HOURS = 24
+DUAL_END_DIVERGE_MW = 2.0
+DC_LOAD_MVA = 2.1
 
 
 def nfkc(s) -> str:
@@ -80,15 +97,37 @@ def parse_num(val, default: float = 0.0) -> float:
 
 
 def normalize_kepco_id(s: str) -> str:
-    """変電所No・送電線Noの正規化（全角英数→半角、空白除去、例: '北Ｑ' -> '北Q', 'Ａ' -> 'A'）"""
     t = re.sub(r"[\s　]+", "", nfkc(s)).strip()
     if t in ("", "-", "－", "ー", "―"):
         return ""
     return t
 
 
+def clean_station_label(s: str) -> str:
+    t = re.sub(r"[\s　]+", "", nfkc(s)).strip()
+    for _ in range(3):
+        nt = STATION_SUFFIX_RE.sub("", t).strip()
+        if nt == t:
+            break
+        t = nt
+    return t
+
+
+def station_label_matches(label: str, sub_no: str, sub_name: str) -> bool:
+    if not label:
+        return False
+    cl = clean_station_label(label)
+    if not cl:
+        return False
+    if sub_no and normalize_kepco_id(label) == normalize_kepco_id(sub_no):
+        return True
+    cn = clean_station_label(sub_name)
+    if not cn:
+        return False
+    return cl == cn
+
+
 def extract_branch_prefix(sub_no: str) -> str:
-    """変電所Noから関電支社・工務所エリア頭文字（北/南/京/神/姫/奈/滋/和）を抽出"""
     t = normalize_kepco_id(sub_no)
     m = re.match(r"^([^\x00-\x7F]+)", t)
     return m.group(1) if m else ""
@@ -124,8 +163,7 @@ def fetch_or_read_csv_bytes(url: str, cache_name: str, use_cache: bool = False, 
     return data
 
 
-def discover_kepco_links() -> dict:
-    """関西電力送配電 情報公開ページから最新の空容量CSV・潮流実績CSVリンクを自動検出"""
+def discover_kepco_links(skip_network: bool = False) -> dict:
     links = {
         "capacity": dict(KEPCO_CAPACITY_URLS),
         "actual_local_line": [],
@@ -133,47 +171,50 @@ def discover_kepco_links() -> dict:
         "actual_kikan_line": [],
         "actual_kikan_tr": [],
     }
-    try:
-        html = decode_bytes(smart_get(KEPCO_DISCLOSURE_URL, timeout=45).content)
-        soup = BeautifulSoup(html, "html.parser")
-        seen = set()
-        for a in soup.find_all("a", href=True):
-            full_url = urllib.parse.urljoin(KEPCO_DISCLOSURE_URL, a["href"].strip())
-            low = full_url.lower()
-            if full_url in seen or not low.endswith(".csv"):
-                continue
-            seen.add(full_url)
-            fn = Path(urllib.parse.urlparse(full_url).path).name.lower()
-            ym = re.search(r"(20\d{2})", fn)
-            yr = int(ym.group(1)) if ym else 0
-            rec = {"url": full_url, "filename": Path(urllib.parse.urlparse(full_url).path).name, "year": yr}
-            if "154kv_less_trans.csv" in fn:
-                links["capacity"]["less_trans"] = full_url
-            elif "154kv_less_line.csv" in fn:
-                links["capacity"]["less_line"] = full_url
-            elif "154kv_more_trans.csv" in fn:
-                links["capacity"]["more_trans"] = full_url
-            elif "154kv_more_line.csv" in fn:
-                links["capacity"]["more_line"] = full_url
-            elif "154kv_more_fence.csv" in fn:
-                links["capacity"]["more_fence"] = full_url
-            elif "jisseki_local_line" in fn:
-                links["actual_local_line"].append(rec)
-            elif "jisseki_kikan_line" in fn:
-                links["actual_kikan_line"].append(rec)
-            elif "chouryu_tr" in fn and "154more" in fn:
-                links["actual_kikan_tr"].append(rec)
-            elif "chouryu_tr" in fn:
-                links["actual_local_tr"].append(rec)
+    if not skip_network:
+        try:
+            html = decode_bytes(smart_get(KEPCO_DISCLOSURE_URL, timeout=45).content)
+            soup = BeautifulSoup(html, "html.parser")
+            seen = set()
+            for a in soup.find_all("a", href=True):
+                full_url = urllib.parse.urljoin(KEPCO_DISCLOSURE_URL, a["href"].strip())
+                low = full_url.lower()
+                if full_url in seen or not low.endswith(".csv"):
+                    continue
+                seen.add(full_url)
+                fn = Path(urllib.parse.urlparse(full_url).path).name.lower()
+                ym = re.search(r"(20\d{2})", fn)
+                yr = int(ym.group(1)) if ym else 0
+                rec = {"url": full_url, "filename": Path(urllib.parse.urlparse(full_url).path).name, "year": yr}
+                if "154kv_less_trans.csv" in fn:
+                    links["capacity"]["less_trans"] = full_url
+                elif "154kv_less_line.csv" in fn:
+                    links["capacity"]["less_line"] = full_url
+                elif "154kv_more_trans.csv" in fn:
+                    links["capacity"]["more_trans"] = full_url
+                elif "154kv_more_line.csv" in fn:
+                    links["capacity"]["more_line"] = full_url
+                elif "154kv_more_fence.csv" in fn:
+                    links["capacity"]["more_fence"] = full_url
+                elif "jisseki_local_line" in fn:
+                    links["actual_local_line"].append(rec)
+                elif "jisseki_kikan_line" in fn:
+                    links["actual_kikan_line"].append(rec)
+                elif "chouryu_tr" in fn and "154more" in fn:
+                    links["actual_kikan_tr"].append(rec)
+                elif "chouryu_tr" in fn:
+                    links["actual_local_tr"].append(rec)
 
-        for k in ("actual_local_line", "actual_local_tr", "actual_kikan_line", "actual_kikan_tr"):
-            links[k].sort(key=lambda x: -x["year"])
-    except Exception as e:
-        print(f"  [WARN] 関電リンク自動検出失敗（既定URL使用）: {e}")
+            for k in ("actual_local_line", "actual_local_tr", "actual_kikan_line", "actual_kikan_tr"):
+                links[k].sort(key=lambda x: -x["year"])
+        except Exception as e:
+            print(f"  [WARN] 関電リンク自動検出失敗（既定URL使用）: {e}")
 
-    # フォールバック既定（万一スクレイピング失敗時）
     if not links["actual_local_line"]:
-        links["actual_local_line"] = [{"url": "https://www.kansai-td.co.jp/consignment/disclosure/csv/jisseki_local_line_2025_06.csv", "filename": "jisseki_local_line_2025_06.csv", "year": 2025}]
+        links["actual_local_line"] = [
+            {"url": "https://www.kansai-td.co.jp/consignment/disclosure/csv/jisseki_local_line_2025_06.csv", "filename": "jisseki_local_line_2025_06.csv", "year": 2025},
+            {"url": "https://www.kansai-td.co.jp/consignment/disclosure/csv/jisseki_local_line_2022_06.csv", "filename": "jisseki_local_line_2022_06.csv", "year": 2022},
+        ]
     if not links["actual_local_tr"]:
         links["actual_local_tr"] = [{"url": "https://www.kansai-td.co.jp/consignment/disclosure/csv/01_chouryu_Tr_2025.csv", "filename": "01_chouryu_Tr_2025.csv", "year": 2025}]
     if not links["actual_kikan_line"]:
@@ -184,22 +225,34 @@ def discover_kepco_links() -> dict:
 
 
 def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys_limit_mw=None):
-    """符号確定済み8,760h配列を物理上限ガード(|v|<=phys_limit_mw)でクリーン集計"""
-    fwd, rev, ev, summer, winter = [], [], [], [], []
+    """
+    符号確定済み（またはMVA上界）8,760h配列を集計（NaNは欠測として厳密カウントし0埋めしない）。
+    年間最大(p100)・p99.9・p99・夜間(19-23時)最大・最小値・非ゼロ率をすべて算出。
+    """
+    fwd, rev, ev, night_19_23, summer, winter = [], [], [], [], [], []
     m_fwd, m_rev, m_sum, m_cnt = [0.0] * 12, [0.0] * 12, [0.0] * 12, [0] * 12
     sum_day_max = win_night_max = sh_rev_max = out_max = 0.0
-    sh_rev_hrs = out_cnt = 0
+    sh_rev_hrs = out_cnt = nan_cnt = nonzero_cnt = 0
+    min_signed = None
     clean = array("f")
     total_cnt = len(signed_vals)
 
     for i in range(total_cnt):
-        m, h, v = months[i], hours[i], float(signed_vals[i]) * scale
+        raw_v = signed_vals[i]
+        if math.isnan(raw_v):
+            nan_cnt += 1
+            continue
+        m, h, v = months[i], hours[i], float(raw_v) * scale
         av = abs(v)
         if phys_limit_mw is not None and av > phys_limit_mw:
             out_cnt += 1
             out_max = max(out_max, av)
             continue
         clean.append(v)
+        if min_signed is None or v < min_signed:
+            min_signed = v
+        if av >= 0.5:
+            nonzero_cnt += 1
         mi = min(11, max(0, m - 1))
         m_sum[mi] += v
         m_cnt[mi] += 1
@@ -213,6 +266,8 @@ def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys
                 m_fwd[mi] = v
             if h >= 18 or h <= 5:
                 ev.append(v)
+            if 19 <= h <= 23:
+                night_19_23.append(v)
             if m in (7, 8, 9) and 10 <= h <= 16 and v > sum_day_max:
                 sum_day_max = v
             if m in (12, 1, 2) and 17 <= h <= 22 and v > win_night_max:
@@ -226,15 +281,21 @@ def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys
                 sh_rev_hrs += 1
                 sh_rev_max = max(sh_rev_max, rv)
 
-    if len(clean) < 24 or (not fwd and not rev):
+    valid_cnt = len(clean)
+    if valid_cnt < MIN_VALID_HOURS:
         return None
+
     fs = sorted(fwd) if fwd else [0.0]
     nf = len(fs)
-    p99 = fs[min(nf - 1, int(nf * 0.99))] if nf > 50 else fs[-1]
-    p95 = fs[min(nf - 1, int(nf * 0.95))] if nf > 20 else fs[-1]
+    p100 = fs[-1]
+    p999_idx = max(0, nf - max(2, int(math.ceil(nf * 0.001)))) if nf >= 200 else (nf - 1)
+    p999 = fs[p999_idx]
+    p99 = fs[min(nf - 1, int((nf - 1) * 0.99))] if nf > 50 else p100
+    p95 = fs[min(nf - 1, int((nf - 1) * 0.95))] if nf > 20 else p100
     es = sorted(ev) if ev else fs
     ne = len(es)
     ev_p99 = es[min(ne - 1, int(ne * 0.99))] if ne > 30 else es[-1]
+    night_max_19_23 = max(night_19_23) if night_19_23 else (es[-1] if es else 0.0)
     peak_rev = max(rev) if rev else 0.0
     sh_pks = [m_fwd[i] for i in (3, 4, 9, 10) if m_fwd[i] > 0.1]
     stress = round(min(1.60, max(1.00, p99 / (sum(sh_pks) / len(sh_pks)))), 2) if (len(sh_pks) >= 2 and p99 > 0) else 1.15
@@ -243,52 +304,46 @@ def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys
         if (sum_day_max > win_night_max * 1.12 and sum_day_max > 0)
         else ("night_winter" if (win_night_max > sum_day_max * 1.12 and win_night_max > 0) else "balanced")
     )
+    missing_ratio = round(nan_cnt / max(1, total_cnt), 4)
+    nonzero_ratio = round(nonzero_cnt / max(1, valid_cnt), 4)
+    # 瞬間スパイク/系統切替疑い（p100がp99.9を大きく上回る場合）
+    spike_anomaly = (p100 > max(p999 * 1.35, p999 + 3.0)) and (p100 - p999 >= 3.0)
 
     return {
-        "hours": len(clean), "totalRawHours": total_cnt, "outlierCount": out_cnt, "outlierMaxAbsMW": round(out_max, 2),
-        "peakForwardMW": round(fs[-1], 2), "p99ForwardMW": round(p99, 2), "p95ForwardMW": round(p95, 2), "p50ForwardMW": round(fs[nf // 2], 2),
-        "eveningPeakMW": round(es[-1], 2), "eveningP99MW": round(ev_p99, 2), "peakReverseMW": round(peak_rev, 2),
-        "seasonalStress": stress, "peakProfile": prof, "reverseHeavy": peak_rev >= max(1.0, p99 * 0.65),
-        "monthlyForwardMax": [round(x, 2) for x in m_fwd], "monthlyReverseMax": [round(x, 2) for x in m_rev],
+        "hours": valid_cnt,
+        "totalRawHours": total_cnt,
+        "missingHours": nan_cnt,
+        "missingRatio": missing_ratio,
+        "nonzeroRatio": nonzero_ratio,
+        "zeroStuckRatio": round(1.0 - nonzero_ratio, 4),
+        "outlierCount": out_cnt,
+        "outlierMaxAbsMW": round(out_max, 2),
+        "peakForwardMW": round(p100, 2),
+        "p999ForwardMW": round(p999, 2),
+        "p99ForwardMW": round(p99, 2),
+        "p95ForwardMW": round(p95, 2),
+        "p50ForwardMW": round(fs[nf // 2], 2),
+        "minSignedMW": round(min_signed, 2) if min_signed is not None else 0.0,
+        "eveningPeakMW": round(es[-1], 2),
+        "eveningP99MW": round(ev_p99, 2),
+        "nightMax19to23MW": round(night_max_19_23, 2),
+        "peakReverseMW": round(peak_rev, 2),
+        "spikeAnomaly": spike_anomaly,
+        "seasonalStress": stress,
+        "peakProfile": prof,
+        "reverseHeavy": peak_rev >= max(1.0, p99 * 0.65),
+        "monthlyForwardMax": [round(x, 2) for x in m_fwd],
+        "monthlyReverseMax": [round(x, 2) for x in m_rev],
         "monthlyAvgMW": [round(m_sum[i] / m_cnt[i], 2) if m_cnt[i] else 0.0 for i in range(12)],
         "seasonalSummary": {
-            "summerPeakMW": round(max(summer), 2) if summer else 0.0, "summerAvgMW": round(sum(summer) / len(summer), 2) if summer else 0.0,
-            "winterPeakMW": round(max(winter), 2) if winter else 0.0, "winterAvgMW": round(sum(winter) / len(winter), 2) if winter else 0.0,
-            "shoulderDayMaxReverseMW": round(sh_rev_max, 2), "shoulderDayReverseHours": sh_rev_hrs,
+            "summerPeakMW": round(max(summer), 2) if summer else 0.0,
+            "summerAvgMW": round(sum(summer) / len(summer), 2) if summer else 0.0,
+            "winterPeakMW": round(max(winter), 2) if winter else 0.0,
+            "winterAvgMW": round(sum(winter) / len(winter), 2) if winter else 0.0,
+            "shoulderDayMaxReverseMW": round(sh_rev_max, 2),
+            "shoulderDayReverseHours": sh_rev_hrs,
         },
         "cleanHourly": clean,
-    }
-
-
-def _summarize_kepco_series(months: array, hours: array, raw_vals: array, col_label: str, *, is_current_mva: bool = False, force_sign: float = None):
-    if len(raw_vals) < 24:
-        return None
-    if is_current_mva:
-        # 潮流正方向「＊」（電流値ベースMVA）は符号特定不可のため絶対値×力率0.95で順潮流扱い
-        svals = array("f", (abs(v) * 0.95 for v in raw_vals))
-        sign = 1.0
-    else:
-        if force_sign is not None:
-            sign = float(force_sign)
-        else:
-            nv = [raw_vals[i] for i in range(len(raw_vals)) if 19 <= hours[i] <= 22]
-            if not nv:
-                nv = [raw_vals[i] for i in range(len(raw_vals)) if hours[i] >= 19 or hours[i] <= 4]
-            sign = -1.0 if (nv and sorted(nv)[len(nv) // 2] < -0.05) else 1.0
-        svals = array("f", (v * sign for v in raw_vals))
-
-    agg = aggregate_signed_hourly(months, hours, svals, scale=1.0, phys_limit_mw=6000.0)
-    if not agg:
-        return None
-    agg.pop("cleanHourly", None)
-    return {
-        **agg,
-        "colLabel": nfkc(col_label),
-        "signDetected": "MVA" if is_current_mva else ("+" if sign > 0 else "-"),
-        "isCurrentMva": is_current_mva,
-        "_months": months,
-        "_hours": hours,
-        "_hourly": svals,
     }
 
 
@@ -304,9 +359,7 @@ def parse_kepco_trans_csv(raw_bytes: bytes, is_trunk: bool) -> tuple:
     """154kv_less_trans.csv / 154kv_more_trans.csv をパース"""
     text = decode_bytes(raw_bytes)
     rows = list(csv.reader(io.StringIO(text)))
-    update_note = ""
-    if rows and rows[0]:
-        update_note = nfkc(rows[0][0]).strip()
+    update_note = nfkc(rows[0][0]).strip() if (rows and rows[0]) else ""
     hidx = _find_header_row(rows, ("変電所No", "変電所名"))
     if hidx < 0:
         return [], [], update_note
@@ -391,7 +444,7 @@ def parse_kepco_trans_csv(raw_bytes: bytes, is_trunk: bool) -> tuple:
 
 
 def parse_kepco_line_csv(raw_bytes: bytes, is_trunk: bool) -> list:
-    """154kv_less_line.csv / 154kv_more_line.csv をパース（潮流正方向の有向エッジ含む）"""
+    """154kv_less_line.csv / 154kv_more_line.csv をパース"""
     text = decode_bytes(raw_bytes)
     rows = list(csv.reader(io.StringIO(text)))
     hidx = _find_header_row(rows, ("送電線No", "送電線名"))
@@ -457,7 +510,11 @@ def parse_kepco_line_csv(raw_bytes: bytes, is_trunk: bool) -> list:
 
 
 def _parse_tr_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
-    """01_chouryu_Tr_2025.csv / 01_chouryu_Tr_2025_154more.csv を高速パース"""
+    """
+    01_chouryu_Tr_2025.csv / 01_chouryu_Tr_2025_154more.csv を厳格パース。
+    ・高電圧側→低電圧側が正（公式明記）のため符号推測は一切行わない。
+    ・複数バンク列(AI-1, AI-2等)の合算時、片側欠測時刻は NaN を維持（0埋め厳禁）。
+    """
     text = decode_bytes(raw_bytes)
     rows = list(csv.reader(io.StringIO(text)))
     no_row = name_row = v1_row = v2_row = None
@@ -484,7 +541,6 @@ def _parse_tr_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
         sno = normalize_kepco_id(get_cell(no_row, c))
         if not sno:
             continue
-        # AI-1 / AI-2 のようなバンク枝番を保持しつつ基本Noも記録
         base_no = re.sub(r"-\d+$", "", sno)
         sname = nfkc(get_cell(name_row, c)) if name_row else ""
         v1 = nfkc(get_cell(v1_row, c)) if v1_row else ""
@@ -494,7 +550,6 @@ def _parse_tr_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
     months = array("B")
     hours = array("B")
     col_vals = {c: array("f") for c in col_meta}
-    col_valid_idx = {c: array("I") for c in col_meta}
 
     for r in rows[data_start:]:
         if not r:
@@ -502,21 +557,24 @@ def _parse_tr_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
         m_dt = DATE_TIME_RE.match(nfkc(get_cell(r, 0)))
         if not m_dt:
             continue
-        row_idx = len(months)
         months.append(min(12, max(1, int(m_dt.group(2)))))
         hours.append(min(23, max(0, int(m_dt.group(4) or 0))))
         rlen = len(r)
         for c in col_meta:
+            val = NAN
             if c < rlen:
                 s = r[c].strip()
                 if s and s not in ("-", "－", "ー", "―"):
                     try:
-                        col_vals[c].append(float(s))
-                        col_valid_idx[c].append(row_idx)
+                        val = float(s)
                     except ValueError:
-                        pass
+                        val = NAN
+            col_vals[c].append(val)
 
-    # 同一 (base_no, v1, v2) が複数列（例: AI-1, AI-2）に分かれている場合は合算も生成
+    total_n = len(months)
+    if total_n < MIN_VALID_HOURS:
+        return {}
+
     grouped_cols = defaultdict(list)
     for c, meta in col_meta.items():
         grouped_cols[(meta["base_no"], meta["v1"], meta["v2"])].append(c)
@@ -525,43 +583,228 @@ def _parse_tr_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
     for (base_no, v1, v2), clist in grouped_cols.items():
         meta0 = col_meta[clist[0]]
         if len(clist) == 1:
-            c = clist[0]
-            idxs = col_valid_idx[c]
-            ms = array("B", (months[i] for i in idxs))
-            hs = array("B", (hours[i] for i in idxs))
-            vs = col_vals[c]
+            vs = col_vals[clist[0]]
             lbl = f"{base_no} {meta0['name']} ({v1}/{v2}kV)"
         else:
-            # 複数バンク枝番の同時刻合算
-            row_sum = defaultdict(float)
-            row_cnt = defaultdict(int)
-            for c in clist:
-                idxs = col_valid_idx[c]
-                vals = col_vals[c]
-                for k in range(len(idxs)):
-                    ri = idxs[k]
-                    row_sum[ri] += vals[k]
-                    row_cnt[ri] += 1
-            valid_ris = sorted(ri for ri, cnt in row_cnt.items() if cnt == len(clist))
-            ms = array("B", (months[i] for i in valid_ris))
-            hs = array("B", (hours[i] for i in valid_ris))
-            vs = array("f", (row_sum[i] for i in valid_ris))
+            # 1列でもNaNなら合算値もNaN（0埋め厳禁）
+            vs = array("f")
+            arrs = [col_vals[c] for c in clist]
+            for i in range(total_n):
+                s_val = 0.0
+                any_nan = False
+                for a in arrs:
+                    v = a[i]
+                    if math.isnan(v):
+                        any_nan = True
+                        break
+                    s_val += v
+                vs.append(NAN if any_nan else s_val)
             lbl = f"{base_no} {meta0['name']} ({v1}/{v2}kV 合算{len(clist)}列)"
 
-        # 関電変圧器実績は「高電圧側→低電圧側が正」と公式明記されているため force_sign=+1.0
-        st = _summarize_kepco_series(ms, hs, vs, lbl, is_current_mva=False, force_sign=1.0)
-        if st:
-            st.update({"sub_no": base_no, "name": meta0["name"], "v1_kv": v1, "v2_kv": v2, "is_trunk": is_trunk})
-            out[(base_no, v1, v2)] = st
-            # 電圧省略キーも代表登録（より低い二次電圧＝配電に近い方を優先）
-            prev = out.get((base_no, "", ""))
-            if not prev or parse_num(v2, 999) < parse_num(prev.get("v2_kv"), 999):
-                out[(base_no, "", "")] = st
+        agg = aggregate_signed_hourly(months, hours, vs, scale=1.0, phys_limit_mw=6000.0)
+        if not agg:
+            continue
+        agg.pop("cleanHourly", None)
+        is_complete = agg["missingRatio"] <= MAX_MISSING_RATIO
+        st = {
+            **agg,
+            "colLabel": nfkc(lbl),
+            "sub_no": base_no,
+            "name": meta0["name"],
+            "v1_kv": v1,
+            "v2_kv": v2,
+            "is_trunk": is_trunk,
+            "isCurrentMva": False,
+            "isComplete": is_complete,
+            "incompleteReason": "" if is_complete else f"欠測率{agg['missingRatio']*100:.1f}%",
+            "_months": months,
+            "_hours": hours,
+            "_hourly": vs,
+        }
+        out[(base_no, v1, v2)] = st
+        prev = out.get((base_no, "", ""))
+        if not prev or parse_num(v2, 999) < parse_num(prev.get("v2_kv"), 999):
+            out[(base_no, "", "")] = st
     return out
 
 
-def _parse_line_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
-    """jisseki_local_line / jisseki_kikan_line の8,760h CSVを高速パース"""
+def _align_dir_sign(dir_src: str, dir_dst: str, ref_src: str, ref_dst: str):
+    """2つの潮流正方向(src→dst)が同一方向なら+1.0、逆方向なら-1.0、判定不能ならNoneを返す"""
+    c_s, c_d = clean_station_label(dir_src), clean_station_label(dir_dst)
+    r_s, r_d = clean_station_label(ref_src), clean_station_label(ref_dst)
+    if not c_s or not c_d or not r_s or not r_d:
+        return None
+    if c_s == r_s and c_d == r_d:
+        return 1.0
+    if c_s == r_d and c_d == r_s:
+        return -1.0
+    return None
+
+
+def _combine_endpoint_group(
+    line_no: str,
+    st_hint: str,
+    cols: list,
+    expected_circuits: int,
+    months: array,
+    hours: array,
+    col_vals: dict,
+    is_trunk: bool,
+) -> dict:
+    """
+    同一 (line_no, st_hint) 計測端の全列を検証し、完全な合計系列を構築する。
+    ・2回線送電線に対して「2回線合計」または「1L+2L両方」が揃っている場合のみ isComplete=True。
+    ・1Lのみ、回線数不一致、MWと＊混在、符号定義なし、欠測率>5% はすべて isComplete=False。
+    ・＊（MVA）は ×0.95 縮小を完全廃止し abs(v) * 1.00 の上界合算。
+    """
+    total_n = len(months)
+    exp_c = max(1, int(expected_circuits or 1))
+    meta0 = cols[0]
+
+    def _incomplete(reason: str, is_mva_flag: bool = False):
+        return {
+            "line_no": line_no,
+            "st_hint": st_hint,
+            "line_name": meta0["line_name"],
+            "volt_kv": meta0["volt"],
+            "is_trunk": is_trunk,
+            "isCurrentMva": is_mva_flag,
+            "isComplete": False,
+            "incompleteReason": reason,
+            "circuitMode": "incomplete",
+            "colLabel": f"{meta0['raw_no']} {meta0['line_name']} ({meta0['volt']}kV 不完全:{reason})",
+            "dir_str": meta0["dir_str"],
+            "src_station": meta0["src_station"],
+            "dst_station": meta0["dst_station"],
+            "_months": months,
+            "_hours": hours,
+            "_hourly": None,
+        }
+
+    # 1) 「N回線合計」列を優先探索（expected_circuitsと一致するもの）
+    sum_cols = []
+    indiv_by_num = {}
+    dash_cols = []
+    for m in cols:
+        cir = nfkc(m["cir"]).strip()
+        msum = CIRCUIT_SUM_RE.match(cir)
+        mnum = CIRCUIT_NUM_RE.match(cir)
+        if msum:
+            sum_cols.append((int(msum.group(1)), m))
+        elif mnum:
+            indiv_by_num[int(mnum.group(1))] = m
+        elif cir in ("", "-", "－", "ー", "―"):
+            dash_cols.append(m)
+
+    selected_cols = None
+    circuit_mode = ""
+
+    # Case A: 明示的な「N回線合計」列が expected_circuits と一致（優先: MW > MVA）
+    matching_sums = [m for n, m in sum_cols if n == exp_c]
+    if matching_sums:
+        matching_sums.sort(key=lambda x: (1 if x["is_mva"] else 0))
+        selected_cols = [matching_sums[0]]
+        circuit_mode = f"{exp_c}回線合計"
+    # Case B: 1回線送電線で単一列（－ または 1L）
+    elif exp_c == 1 and (len(dash_cols) == 1 or (1 in indiv_by_num and len(indiv_by_num) == 1)):
+        c0 = dash_cols[0] if len(dash_cols) == 1 else indiv_by_num[1]
+        selected_cols = [c0]
+        circuit_mode = "1回線単独"
+    # Case C: 1L..exp_c L の全回線が完全に揃っている（同時刻合算）
+    elif all(k in indiv_by_num for k in range(1, exp_c + 1)) and len(indiv_by_num) == exp_c:
+        selected_cols = [indiv_by_num[k] for k in range(1, exp_c + 1)]
+        circuit_mode = f"{exp_c}回線合算(1L-{exp_c}L)"
+    else:
+        have_labels = ",".join(sorted({nfkc(m["cir"]) or "－" for m in cols}))
+        return _incomplete(f"回線不完全(要{exp_c}回線/実:{have_labels})", is_mva_flag=all(m["is_mva"] for m in cols))
+
+    # 2) MVA(＊) と MW(→) の整合チェック
+    any_mva = any(m["is_mva"] for m in selected_cols)
+    all_mva = all(m["is_mva"] for m in selected_cols)
+    if any_mva and not all_mva:
+        return _incomplete("MW列とMVA(＊)列が混在", is_mva_flag=True)
+
+    if all_mva:
+        # 電流ベースMVA: 方向特定不可のため abs(v) * 1.00 で上界合算（×0.95禁止、片側NaNはNaN維持）
+        arrs = [col_vals[m["col_idx"]] for m in selected_cols]
+        combined = array("f")
+        for i in range(total_n):
+            s_val = 0.0
+            has_nan = False
+            for a in arrs:
+                v = a[i]
+                if math.isnan(v):
+                    has_nan = True
+                    break
+                s_val += abs(v)
+            combined.append(NAN if has_nan else s_val)
+        dir_src = dir_dst = ""
+        dir_str = "＊"
+    else:
+        # 全列が有効電力(MW)かつ公式「潮流正方向(A→B)」必須
+        ref = selected_cols[0]
+        if not ref["src_station"] or not ref["dst_station"]:
+            return _incomplete("潮流正方向未定義", is_mva_flag=False)
+        signs = []
+        for m in selected_cols:
+            if not m["src_station"] or not m["dst_station"]:
+                return _incomplete("潮流正方向未定義", is_mva_flag=False)
+            sg = _align_dir_sign(m["src_station"], m["dst_station"], ref["src_station"], ref["dst_station"])
+            if sg is None:
+                return _incomplete("回線間で潮流正方向が不整合", is_mva_flag=False)
+            signs.append(sg)
+
+        arrs = [col_vals[m["col_idx"]] for m in selected_cols]
+        combined = array("f")
+        for i in range(total_n):
+            s_val = 0.0
+            has_nan = False
+            for a, sg in zip(arrs, signs):
+                v = a[i]
+                if math.isnan(v):
+                    has_nan = True
+                    break
+                s_val += v * sg
+            combined.append(NAN if has_nan else s_val)
+        dir_src, dir_dst, dir_str = ref["src_station"], ref["dst_station"], ref["dir_str"]
+
+    agg = aggregate_signed_hourly(months, hours, combined, scale=1.0, phys_limit_mw=6000.0)
+    if not agg:
+        return _incomplete("有効時間不足", is_mva_flag=all_mva)
+    agg.pop("cleanHourly", None)
+
+    is_complete = agg["missingRatio"] <= MAX_MISSING_RATIO
+    inc_reason = "" if is_complete else f"欠測率{agg['missingRatio']*100:.1f}%(上限5%)"
+    lbl = f"{selected_cols[0]['raw_no']} {selected_cols[0]['line_name']} ({selected_cols[0]['volt']}kV {circuit_mode}{'・MVA上界' if all_mva else ''})"
+    return {
+        **agg,
+        "line_no": line_no,
+        "raw_no": selected_cols[0]["raw_no"],
+        "st_hint": st_hint,
+        "line_name": selected_cols[0]["line_name"],
+        "volt_kv": selected_cols[0]["volt"],
+        "dir_str": dir_str,
+        "src_station": dir_src,
+        "dst_station": dir_dst,
+        "is_trunk": is_trunk,
+        "isCurrentMva": all_mva,
+        "isComplete": is_complete,
+        "incompleteReason": inc_reason,
+        "circuitMode": circuit_mode,
+        "expectedCircuits": exp_c,
+        "colLabel": nfkc(lbl),
+        "_months": months,
+        "_hours": hours,
+        "_hourly": combined,
+    }
+
+
+def _parse_line_actual_csv(raw_bytes: bytes, is_trunk: bool, lines_by_no: dict = None) -> dict:
+    """
+    jisseki_local_line / jisseki_kikan_line の8,760h CSVを厳格パース。
+    ・同一 (line_no, st_hint) 内で 1L+2L..NL を完全性チェックの上で同時刻合算。
+    ・欠測は NaN を維持し、0埋めを行わない。
+    """
     text = decode_bytes(raw_bytes)
     rows = list(csv.reader(io.StringIO(text)))
     no_row = volt_row = name_row = cir_row = dir_row = None
@@ -582,7 +825,7 @@ def _parse_line_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
             data_start = i
             break
     if data_start < 0 or no_row is None:
-        return {"by_line_no": {}, "by_station_name": {}}
+        return {"by_line_no": {}, "by_dst_station": {}}
 
     ncols = len(no_row)
     col_meta = {}
@@ -604,15 +847,14 @@ def _parse_line_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
         cir = nfkc(get_cell(cir_row, c)).strip() if cir_row else ""
         dir_str = nfkc(get_cell(dir_row, c)).strip() if dir_row else ""
         is_mva = (dir_str == "*" or dir_str == "＊")
-        # 潮流正方向から受信側変電所名を抽出（例: '北3→小野原変電所' -> '小野原'）
-        dst_station = ""
-        src_station = ""
+        src_station = dst_station = ""
         if dir_str and not is_mva:
             pts = ARROW_RE.split(dir_str.replace("\n", " "))
             if len(pts) >= 2:
                 src_station = pts[0].strip()
                 dst_station = pts[-1].strip()
         col_meta[c] = {
+            "col_idx": c,
             "line_no": lno,
             "raw_no": raw_no,
             "st_hint": st_hint,
@@ -628,7 +870,6 @@ def _parse_line_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
     months = array("B")
     hours = array("B")
     col_vals = {c: array("f") for c in col_meta}
-    col_valid_idx = {c: array("I") for c in col_meta}
 
     for r in rows[data_start:]:
         if not r:
@@ -636,74 +877,78 @@ def _parse_line_actual_csv(raw_bytes: bytes, is_trunk: bool) -> dict:
         m_dt = DATE_TIME_RE.match(nfkc(get_cell(r, 0)))
         if not m_dt:
             continue
-        row_idx = len(months)
         months.append(min(12, max(1, int(m_dt.group(2)))))
         hours.append(min(23, max(0, int(m_dt.group(4) or 0))))
         rlen = len(r)
         for c in col_meta:
+            val = NAN
             if c < rlen:
                 s = r[c].strip()
                 if s and s not in ("-", "－", "ー", "―"):
                     try:
-                        col_vals[c].append(float(s))
-                        col_valid_idx[c].append(row_idx)
+                        val = float(s)
                     except ValueError:
-                        pass
+                        val = NAN
+            col_vals[c].append(val)
+
+    if len(months) < MIN_VALID_HOURS:
+        return {"by_line_no": {}, "by_dst_station": {}}
+
+    # 同一 (line_no, st_hint) でグルーピングして回線合算・完全性チェック
+    ep_groups = defaultdict(list)
+    for c, meta in col_meta.items():
+        ep_groups[(meta["line_no"], meta["st_hint"])].append(meta)
 
     by_line_no = defaultdict(list)
     by_dst_station = defaultdict(list)
+    lmap = lines_by_no or {}
 
-    for c, meta in col_meta.items():
-        idxs = col_valid_idx[c]
-        if len(idxs) < 24:
-            continue
-        ms = array("B", (months[i] for i in idxs))
-        hs = array("B", (hours[i] for i in idxs))
-        vs = col_vals[c]
-        lbl = f"{meta['raw_no']} {meta['line_name']} ({meta['volt']}kV {meta['cir']})"
-        st = _summarize_kepco_series(ms, hs, vs, lbl, is_current_mva=meta["is_mva"])
-        if not st:
-            continue
-        st.update({
-            "line_no": meta["line_no"],
-            "raw_no": meta["raw_no"],
-            "st_hint": meta["st_hint"],
-            "line_name": meta["line_name"],
-            "volt_kv": meta["volt"],
-            "dir_str": meta["dir_str"],
-            "src_station": meta["src_station"],
-            "dst_station": meta["dst_station"],
-            "is_trunk": is_trunk,
-        })
-        by_line_no[meta["line_no"]].append(st)
-        if meta["dst_station"]:
-            clean_dst = re.sub(r"(?:変電所|開閉所|発電所|\(.*?\))$", "", meta["dst_station"]).strip()
-            if clean_dst:
-                by_dst_station[clean_dst].append(st)
-        if meta["st_hint"]:
-            by_dst_station[meta["st_hint"]].append(st)
+    for (lno, st_hint), cols in ep_groups.items():
+        lrec = lmap.get(lno)
+        # lines_by_no がない場合（過去年比較等）は列から回線数を推定
+        if lrec:
+            exp_c = lrec["circuits"]
+        else:
+            exp_c = 1
+            for m in cols:
+                ms = CIRCUIT_SUM_RE.match(nfkc(m["cir"]).strip())
+                mn = CIRCUIT_NUM_RE.match(nfkc(m["cir"]).strip())
+                if ms:
+                    exp_c = max(exp_c, int(ms.group(1)))
+                elif mn:
+                    exp_c = max(exp_c, int(mn.group(1)))
+
+        ep = _combine_endpoint_group(lno, st_hint, cols, exp_c, months, hours, col_vals, is_trunk)
+        by_line_no[lno].append(ep)
+        if ep.get("isComplete"):
+            if ep.get("dst_station"):
+                cd = clean_station_label(ep["dst_station"])
+                if cd:
+                    by_dst_station[cd].append(ep)
+            if st_hint:
+                by_dst_station[clean_station_label(st_hint)].append(ep)
 
     return {"by_line_no": dict(by_line_no), "by_dst_station": dict(by_dst_station)}
 
 
-def compute_multiyear_line_trend(links: dict, use_cache: bool = False) -> dict:
-    """過去年度（最古2022 vs 最新2025等）のローカル送電線p99比較で負荷急増トレンドを検知"""
+def compute_multiyear_line_trend(links: dict, lines_by_no: dict = None, use_cache: bool = False) -> dict:
+    """過去年度（2022等）のローカル送電線p99比較で負荷急増トレンドを検知"""
     hist = links.get("actual_local_line") or []
     if len(hist) < 2:
         return {}
-    # 最新と3年前の2点比較で通信量を最小化
     oldest = hist[-1]
     if oldest["year"] >= hist[0]["year"]:
         return {}
     try:
         print(f"[INFO] 複数年トレンド比較用 過去ローカル送電線取得 ({oldest['year']}年): {oldest['filename']}")
         raw_old = fetch_or_read_csv_bytes(oldest["url"], oldest["filename"], use_cache=use_cache, timeout=120)
-        parsed_old = _parse_line_actual_csv(raw_old, is_trunk=False)
-        old_p99 = {}
+        parsed_old = _parse_line_actual_csv(raw_old, is_trunk=False, lines_by_no=lines_by_no)
+        old_max = {}
         for lno, slist in parsed_old["by_line_no"].items():
-            # 各送電線の最大p99を代表値として記録
-            old_p99[lno] = max(s["p99ForwardMW"] for s in slist)
-        return {"baseYear": oldest["year"], "p99ByLineNo": old_p99}
+            comp = [s for s in slist if s.get("isComplete") and s.get("p99ForwardMW") is not None]
+            if comp:
+                old_max[lno] = max(s["p99ForwardMW"] for s in comp)
+        return {"baseYear": oldest["year"], "p99ByLineNo": old_max}
     except Exception as e:
         print(f"  [WARN] 過去年度トレンド比較スキップ: {e}")
         return {}
@@ -712,9 +957,8 @@ def compute_multiyear_line_trend(links: dict, use_cache: bool = False) -> dict:
 def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, trunk_lines: list) -> dict:
     """
     変電所No・送電線Noベースの有向トポロジーグラフを構築し、
-    各6.6kV配電用変電所の「直近引込送電線・専用/共有判定・直上変圧器・上位系統パス・兄弟グループ」を復元する。
+    各6.6kV配電用変電所の「全流入線・全流出線・専用引込線・構内上位変圧器・多段上流パス・兄弟グループ」を復元する。
     """
-    # 全変電所No -> レコード群（同一Noに 77/6.6 と 77/22 がある場合を区別）
     dist_by_no = defaultdict(list)
     for r in dist_rows:
         dist_by_no[r["sub_no"]].append(r)
@@ -729,12 +973,10 @@ def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, t
     for r in dist_rows:
         all_sub_names.setdefault(r["sub_no"], r["raw_name"])
 
-    # 全送電線辞書＆隣接グラフ
     lines_by_no = {}
-    # incident_lines[sub_no] = list of (line_rec, role 'dst'|'src', peer_id)
     incident_lines = defaultdict(list)
-    # 枝分かれ線（北1→北A のように src_id が別送電線Noになっているケース）も記録
     branch_parent_line = {}
+    child_branches_of_line = defaultdict(list)
 
     all_lines = local_lines + trunk_lines
     for ln in all_lines:
@@ -747,20 +989,91 @@ def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, t
             incident_lines[s_id].append((ln, "src", d_id))
             if s_id in lines_by_no:
                 branch_parent_line[ln["line_no"]] = s_id
+                child_branches_of_line[s_id].append(ln["line_no"])
 
-    # 各送電線が「どの6.6kV変電所群を供給しているか」をカウント
-    # 末端専用線判定の厳格化: 送電線の両端のうち、下流側（dst_id）にある6.6kV変電所と、
-    # その下流ノードからさらに先に伸びる別送電線（中継ノード）の有無を調べる
     line_to_dist_subs = defaultdict(set)
     for sno in dist_by_no:
         for ln, role, peer in incident_lines.get(sno, []):
             line_to_dist_subs[ln["line_no"]].add(sno)
 
-    # 各変電所Noの「下流への送出線本数」（中継変電所かどうか）
     outgoing_lines_by_no = defaultdict(list)
     for ln in local_lines:
         if ln["src_id"]:
             outgoing_lines_by_no[ln["src_id"]].append(ln)
+
+    def _trace_upstream_chain(start_sno: str, start_v1: str, max_depth: int = 7):
+        """start_sno の一次電圧 start_v1 から上流の全ホップ（送電線＋変圧器）を順に辿る"""
+        hops_lines = []
+        hops_trs = []
+        seen_l = set()
+        seen_t = set()
+        curr_sno = start_sno
+        curr_v = start_v1
+        for _stage in range(3):  # 最大3電圧段（例: 22kV -> 77/22Tr -> 77kV -> 154/77Tr -> 154kV）
+            # 構内に二次電圧 == curr_v の上位変圧器があるか
+            co_feed = [u for u in upper_by_no.get(curr_sno, []) if u["v2_kv"] == curr_v and (u["sub_no"], u["v1_kv"], u["v2_kv"]) not in seen_t]
+            if co_feed:
+                u0 = co_feed[0]
+                seen_t.add((u0["sub_no"], u0["v1_kv"], u0["v2_kv"]))
+                hops_trs.append(u0)
+                curr_v = u0["v1_kv"]
+                continue
+
+            # 同電圧の流入送電線をBFSで遡って次の変圧器を探す
+            inc_v = [x for x in incident_lines.get(curr_sno, []) if x[0]["volt_kv"] == curr_v and x[1] == "dst"]
+            if not inc_v:
+                inc_v = [x for x in incident_lines.get(curr_sno, []) if x[0]["volt_kv"] == curr_v]
+            if not inc_v:
+                break
+            visited_n = {curr_sno}
+            visited_l = set(seen_l)
+            q = deque()
+            for ln, role, peer in inc_v:
+                if ln["line_no"] not in visited_l:
+                    visited_l.add(ln["line_no"])
+                    q.append((peer, [ln], 1))
+            found_tr = None
+            found_chain = None
+            while q:
+                cid, chain, d = q.popleft()
+                if not cid or d > max_depth:
+                    continue
+                if cid in lines_by_no:
+                    bln = lines_by_no[cid]
+                    if bln["line_no"] not in visited_l:
+                        visited_l.add(bln["line_no"])
+                        q.append((bln["src_id"], chain + [bln], d + 1))
+                    continue
+                if cid in visited_n:
+                    continue
+                visited_n.add(cid)
+                u_cands = [u for u in upper_by_no.get(cid, []) if u["v2_kv"] == curr_v and (u["sub_no"], u["v1_kv"], u["v2_kv"]) not in seen_t]
+                if u_cands:
+                    found_tr = u_cands[0]
+                    found_chain = chain
+                    break
+                for nln, nrole, npeer in incident_lines.get(cid, []):
+                    if nln["line_no"] not in visited_l and nrole == "dst" and nln["volt_kv"] == curr_v:
+                        visited_l.add(nln["line_no"])
+                        q.append((npeer, chain + [nln], d + 1))
+            if found_chain:
+                for ln in found_chain:
+                    if ln["line_no"] not in seen_l:
+                        seen_l.add(ln["line_no"])
+                        hops_lines.append(ln)
+            elif inc_v:
+                ln0 = inc_v[0][0]
+                if ln0["line_no"] not in seen_l:
+                    seen_l.add(ln0["line_no"])
+                    hops_lines.append(ln0)
+            if found_tr:
+                seen_t.add((found_tr["sub_no"], found_tr["v1_kv"], found_tr["v2_kv"]))
+                hops_trs.append(found_tr)
+                curr_sno = found_tr["sub_no"]
+                curr_v = found_tr["v1_kv"]
+            else:
+                break
+        return hops_lines, hops_trs
 
     topo_by_dist_key = {}
     for rec in dist_rows:
@@ -768,96 +1081,44 @@ def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, t
         v1 = rec["v1_kv"]
         key = (sno, v1, rec["v2_kv"])
 
-        # 同一電圧(一次kV)で接続する送電線を優先抽出
         inc_all = incident_lines.get(sno, [])
         inc_same_v = [x for x in inc_all if x[0]["volt_kv"] == v1]
-        inc = inc_same_v if inc_same_v else inc_all
+        in_lines = [x[0] for x in inc_same_v if x[1] == "dst"]
+        out_lines = [x[0] for x in inc_same_v if x[1] == "src"]
+        # 同一送電線が重複登録されないようユニーク化
+        def _uniq(ll):
+            s, out = set(), []
+            for x in ll:
+                if x["line_no"] not in s:
+                    s.add(x["line_no"])
+                    out.append(x)
+            return out
+        in_lines = _uniq(in_lines)
+        out_lines = _uniq(out_lines)
+        all_same_v_lines = _uniq([x[0] for x in inc_same_v])
 
-        # 流入（dst）を優先、なければ流出（src）も含める
-        in_lines = [x for x in inc if x[1] == "dst"]
-        cand_lines = in_lines if in_lines else inc
-
-        # 同一構内に上位変圧器（77/22kV, 77/33kV等）があるか？
         co_located_upper = [u for u in upper_by_no.get(sno, []) if u["v1_kv"] == v1]
         has_co_upper = bool(co_located_upper)
+        is_transit_node = len(out_lines) > 0
 
-        # この変電所がさらに他の送電線の中継点（src）になっているか？
-        same_v_out = [ln for ln in outgoing_lines_by_no.get(sno, []) if ln["volt_kv"] == v1]
-        is_transit_node = len(same_v_out) > 0
-
-        # 専用引込線（放射状末端）候補の判定
-        # 条件: 1) この変電所への流入線が1本（または並列2回線1系統）
-        #       2) その送電線のもう一方の端が配電用変電所のみでない（上流から来ている）
-        #       3) この変電所自体が中継点でない（さらに先の変電所へ同じ電圧で送出していない）
-        #       4) その送電線に紐づく6.6kV変電所がこの1箇所だけ（または支線として独立）
+        # 末端専用引込線（放射状単独）の厳格判定
         dedicated_line = None
-        if len(in_lines) == 1 and not is_transit_node:
-            ln0, _, peer0 = in_lines[0]
-            # この送電線にぶら下がる他の中継支線（branch_parent_line == ln0）がないことも確認
-            has_child_branch = any(p == ln0["line_no"] for p in branch_parent_line.values())
+        if len(in_lines) == 1 and not is_transit_node and not has_co_upper:
+            ln0 = in_lines[0]
+            has_child_branch = bool(child_branches_of_line.get(ln0["line_no"]))
             other_dist_on_line = line_to_dist_subs[ln0["line_no"]] - {sno}
             if not has_child_branch and not other_dist_on_line:
                 dedicated_line = ln0
 
-        # 上流BFS探索（最大5ホップ）で親変圧器（77/22, 77/33, 154/77, 275/77等）と経路を復元
-        visited_nodes = {sno}
-        visited_lines = set()
-        queue = deque()
-        for ln, role, peer in cand_lines:
-            queue.append((peer, [ln], 1))
-            visited_lines.add(ln["line_no"])
+        hops_lines, hops_trs = _trace_upstream_chain(sno, v1)
+        parent_upper_tr = hops_trs[0] if hops_trs else None
+        parent_line = in_lines[0] if in_lines else (all_same_v_lines[0] if all_same_v_lines else None)
 
-        parent_upper_tr = None
-        parent_line = cand_lines[0][0] if cand_lines else None
-        path_lines = [parent_line] if parent_line else []
-        path_nodes = [sno]
-
-        # 構内に一次電圧が同じ変圧器がある場合、または22/6.6が構内77/22から受電している場合
-        co_feed_tr = [u for u in upper_by_no.get(sno, []) if u["v2_kv"] == v1]
-        if co_feed_tr:
-            parent_upper_tr = co_feed_tr[0]
-            path_nodes = [sno]
-            path_lines = []
-
-        while queue and parent_upper_tr is None:
-            curr_id, l_chain, depth = queue.popleft()
-            if not curr_id or depth > 5:
-                continue
-            # curr_id が送電線No（分岐元送電線）の場合、その送電線の src_id へ遡る
-            if curr_id in lines_by_no:
-                bln = lines_by_no[curr_id]
-                if bln["line_no"] not in visited_lines:
-                    visited_lines.add(bln["line_no"])
-                    queue.append((bln["src_id"], l_chain + [bln], depth + 1))
-                continue
-            if curr_id in visited_nodes:
-                continue
-            visited_nodes.add(curr_id)
-
-            # curr_id に二次電圧 == v1（例: 275/77, 154/77, 77/22, 77/33）の上位変圧器があるか？
-            u_cands = [u for u in upper_by_no.get(curr_id, []) if u["v2_kv"] == v1]
-            if not u_cands:
-                # 500/275や275/154などさらに上位の変圧器でも可
-                u_cands = upper_by_no.get(curr_id, [])
-            if u_cands:
-                parent_upper_tr = u_cands[0]
-                path_lines = l_chain
-                path_nodes = [sno, curr_id]
-                break
-
-            # さらに上流の送電線を辿る
-            for nln, nrole, npeer in incident_lines.get(curr_id, []):
-                if nln["line_no"] in visited_lines:
-                    continue
-                if nrole == "dst" and nln["volt_kv"] == v1:
-                    visited_lines.add(nln["line_no"])
-                    queue.append((npeer, l_chain + [nln], depth + 1))
-
-        # 経路表示文字列を作成
         if parent_upper_tr:
             p_nm = f"{parent_upper_tr['raw_name']}({parent_upper_tr['sub_no']} {parent_upper_tr['volt']})"
-            if path_lines:
-                l_str = " → ".join(f"{ln['line_name']}({ln['line_no']})" for ln in reversed(path_lines))
+            first_stage_lines = [ln for ln in hops_lines if ln["volt_kv"] == v1]
+            if first_stage_lines:
+                l_str = " → ".join(f"{ln['line_name']}({ln['line_no']})" for ln in reversed(first_stage_lines))
                 topo_path = f"{p_nm} → {l_str} → {rec['raw_name']}({sno})"
             else:
                 topo_path = f"{p_nm} → 構内直結 {rec['raw_name']}({sno})"
@@ -866,9 +1127,7 @@ def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, t
         else:
             topo_path = ""
 
-        # 兄弟グループキー（同じ共有送電線 or 同じ直上変圧器にぶら下がる配電用変電所群）
         if dedicated_line and parent_upper_tr:
-            # 専用線があっても上位変圧器は兄弟共有する
             upper_group_key = f"tr:{parent_upper_tr['sub_no']}:{parent_upper_tr['v1_kv']}/{parent_upper_tr['v2_kv']}"
         elif parent_line and len(line_to_dist_subs[parent_line["line_no"]]) >= 2:
             upper_group_key = f"line:{parent_line['line_no']}"
@@ -879,28 +1138,20 @@ def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, t
         else:
             upper_group_key = ""
 
-        # 共有母線キー（空間需要按分用のグループキー：実際に潮流を分け合う仲間）
-        if dedicated_line and not has_co_upper:
-            share_group_key = f"ded:{dedicated_line['line_no']}"
-        elif parent_line:
-            share_group_key = f"line:{parent_line['line_no']}"
-        elif parent_upper_tr:
-            share_group_key = f"tr:{parent_upper_tr['sub_no']}:{parent_upper_tr['v1_kv']}/{parent_upper_tr['v2_kv']}"
-        else:
-            share_group_key = ""
-
         topo_by_dist_key[key] = {
             "dedicated_line": dedicated_line,
             "parent_line": parent_line,
-            "all_in_lines": [x[0] for x in cand_lines],
+            "all_in_lines": in_lines,
+            "all_out_lines": out_lines,
+            "all_same_v_lines": all_same_v_lines,
             "parent_upper_tr": parent_upper_tr,
             "co_located_upper": co_located_upper,
             "has_co_upper": has_co_upper,
             "is_transit_node": is_transit_node,
-            "path_lines": path_lines,
+            "path_lines": hops_lines,
+            "upstream_trs": hops_trs,
             "topo_path": topo_path,
             "upper_group_key": upper_group_key,
-            "share_group_key": share_group_key,
         }
 
     return {
@@ -909,6 +1160,624 @@ def build_kepco_topology(dist_rows: list, upper_rows: list, local_lines: list, t
         "upper_by_no": dict(upper_by_no),
         "dist_by_no": dict(dist_by_no),
         "all_sub_names": all_sub_names,
+        "line_to_dist_subs": {k: sorted(v) for k, v in line_to_dist_subs.items()},
+        "child_branches_of_line": dict(child_branches_of_line),
+    }
+
+
+def _infer_inflow_sign_for_endpoint(ep: dict, target_sno: str, target_name: str, line_rec: dict, all_sub_names: dict):
+    """
+    ep（MW公式矢印列）について、target_sno へ流入する方向を正(+1.0)とする符号を厳格決定。
+    判定できない場合は None を返す（19-22時中央値等のヒューリスティック推測は一切禁止）。
+    """
+    if ep.get("isCurrentMva"):
+        return 1.0  # MVAは常に abs(v) * 1.00
+    d_src, d_dst = ep.get("src_station") or "", ep.get("dst_station") or ""
+    if not d_src or not d_dst:
+        return None
+
+    # 1) 潮流正方向の終点/始点が対象変電所名・Noと直接一致
+    if station_label_matches(d_dst, target_sno, target_name):
+        return 1.0
+    if station_label_matches(d_src, target_sno, target_name):
+        return -1.0
+
+    # 2) line_rec の公式 src_id -> dst_id と照合
+    if line_rec:
+        ls_id, ld_id = line_rec.get("src_id") or "", line_rec.get("dst_id") or ""
+        ls_nm, ld_nm = all_sub_names.get(ls_id, ""), all_sub_names.get(ld_id, "")
+        matches_forward = (
+            (station_label_matches(d_src, ls_id, ls_nm) or normalize_kepco_id(d_src) == ls_id)
+            and (station_label_matches(d_dst, ld_id, ld_nm) or normalize_kepco_id(d_dst) == ld_id)
+        )
+        matches_reverse = (
+            (station_label_matches(d_src, ld_id, ld_nm) or normalize_kepco_id(d_src) == ld_id)
+            and (station_label_matches(d_dst, ls_id, ls_nm) or normalize_kepco_id(d_dst) == ls_id)
+        )
+        if matches_forward:
+            if target_sno == ld_id:
+                return 1.0
+            if target_sno == ls_id:
+                return -1.0
+        if matches_reverse:
+            if target_sno == ld_id:
+                return -1.0
+            if target_sno == ls_id:
+                return 1.0
+    return None
+
+
+def resolve_line_for_node(
+    line_rec: dict,
+    target_sno: str,
+    target_name: str,
+    line_actual_by_no: dict,
+    all_sub_names: dict,
+    prefer_local_end: bool = False,
+) -> dict:
+    """
+    1本の送電線（line_rec）に対する完全・物理方向整合済みの8,760h系列を返す。
+    ・両端計測列（送電端/受電端）がある場合は二重計上を厳禁し、同時刻差分 p95(|A-B|) を検証。
+    ・乖離 > 2.0MW の場合は dualEndDivergent=True とし、保守上界 max(A,B) を生成（専用線認定は不可）。
+    ・prefer_local_end=True（収支計算用）の場合、target_sno の括弧内計測端に一致する完全MW列を厳密選択。
+    """
+    lno = line_rec["line_no"]
+    eps = line_actual_by_no.get(lno) or []
+    if not eps:
+        return {"status": "missing", "reason": f"実績列なし({lno})"}
+
+    comp_eps = [e for e in eps if e.get("isComplete") and e.get("_hourly") is not None]
+    if not comp_eps:
+        reasons = "; ".join(sorted({e.get("incompleteReason") or "不完全" for e in eps}))
+        return {"status": "incomplete", "reason": f"回線/欠測不完全({lno}: {reasons})"}
+
+    # 各計測端に対して target_sno 流入方向の符号を確定
+    oriented = []
+    for e in comp_eps:
+        sg = _infer_inflow_sign_for_endpoint(e, target_sno, target_name, line_rec, all_sub_names)
+        if sg is None:
+            continue
+        oriented.append((e, sg))
+    if not oriented:
+        return {"status": "sign_undefined", "reason": f"潮流正方向が対象変電所と整合せず({lno})"}
+
+    # 収支計算用: 対象変電所の構内端（st_hint == target_name）の完全MW列のみ厳密抽出
+    if prefer_local_end:
+        mw_local = [(e, sg) for e, sg in oriented if not e.get("isCurrentMva") and station_label_matches(e.get("st_hint", ""), target_sno, target_name)]
+        if mw_local:
+            e0, sg0 = mw_local[0]
+            h_arr = array("f", (NAN if math.isnan(v) else (v * sg0) for v in e0["_hourly"]))
+            return {
+                "status": "ok",
+                "isCurrentMva": False,
+                "dualEndDivergent": False,
+                "endDiffP95MW": 0.0,
+                "colLabel": e0["colLabel"],
+                "_months": e0["_months"],
+                "_hours": e0["_hours"],
+                "_hourly": h_arr,
+                "endpointCount": len(oriented),
+            }
+        # 端が1つだけでMWなら採用可
+        mw_only = [(e, sg) for e, sg in oriented if not e.get("isCurrentMva")]
+        if len(oriented) == 1 and len(mw_only) == 1:
+            e0, sg0 = mw_only[0]
+            h_arr = array("f", (NAN if math.isnan(v) else (v * sg0) for v in e0["_hourly"]))
+            return {
+                "status": "ok",
+                "isCurrentMva": False,
+                "dualEndDivergent": False,
+                "endDiffP95MW": 0.0,
+                "colLabel": e0["colLabel"],
+                "_months": e0["_months"],
+                "_hours": e0["_hours"],
+                "_hourly": h_arr,
+                "endpointCount": 1,
+            }
+        return {"status": "incomplete", "reason": f"収支用MW計測端不足({lno})"}
+
+    # 単一計測端
+    if len(oriented) == 1:
+        e0, sg0 = oriented[0]
+        is_mva = bool(e0.get("isCurrentMva"))
+        h_arr = e0["_hourly"] if is_mva else array("f", (NAN if math.isnan(v) else (v * sg0) for v in e0["_hourly"]))
+        return {
+            "status": "ok",
+            "isCurrentMva": is_mva,
+            "dualEndDivergent": False,
+            "endDiffP95MW": 0.0,
+            "colLabel": e0["colLabel"],
+            "_months": e0["_months"],
+            "_hours": e0["_hours"],
+            "_hourly": h_arr,
+            "endpointCount": 1,
+        }
+
+    # 複数計測端（送電端 vs 受電端）: 同時刻差分検証（AI Studio 落とし穴2 ＋ Claude 穴6）
+    mw_eps = [(e, sg) for e, sg in oriented if not e.get("isCurrentMva")]
+    pair = mw_eps[:2] if len(mw_eps) >= 2 else oriented[:2]
+    (eA, sgA), (eB, sgB) = pair[0], pair[1]
+    n = min(len(eA["_hourly"]), len(eB["_hourly"]))
+    diffs = []
+    for i in range(n):
+        va, vb = eA["_hourly"][i], eB["_hourly"][i]
+        if math.isnan(va) or math.isnan(vb):
+            continue
+        fa = abs(va) if eA.get("isCurrentMva") else (va * sgA)
+        fb = abs(vb) if eB.get("isCurrentMva") else (vb * sgB)
+        diffs.append(abs(fa - fb))
+    diffs.sort()
+    p95_diff = round(diffs[int(len(diffs) * 0.95)], 2) if diffs else 999.0
+    divergent = p95_diff > DUAL_END_DIVERGE_MW
+
+    if not divergent:
+        # 両端が送電ロス範囲内で一致 → MWかつ送電側(上流src_id)を優先選択
+        src_id = line_rec.get("src_id") or ""
+        src_nm = all_sub_names.get(src_id, "")
+        def _ep_rank(item):
+            e, _ = item
+            is_send = station_label_matches(e.get("st_hint", ""), src_id, src_nm)
+            return (1 if e.get("isCurrentMva") else 0, 0 if is_send else 1)
+        e0, sg0 = sorted(oriented, key=_ep_rank)[0]
+        is_mva = bool(e0.get("isCurrentMva"))
+        h_arr = e0["_hourly"] if is_mva else array("f", (NAN if math.isnan(v) else (v * sg0) for v in e0["_hourly"]))
+        return {
+            "status": "ok",
+            "isCurrentMva": is_mva,
+            "dualEndDivergent": False,
+            "endDiffP95MW": p95_diff,
+            "colLabel": f"{e0['colLabel']} (両端一致Δp95={p95_diff}MW)",
+            "_months": e0["_months"],
+            "_hours": e0["_hours"],
+            "_hourly": h_arr,
+            "endpointCount": len(oriented),
+        }
+
+    # 両端が大きく乖離（途中分岐/発電/特高あり）→ 保守上界 max(endA, endB) を生成、専用線は禁止
+    all_mva_or_mixed = any(e.get("isCurrentMva") for e, _ in pair)
+    h_max = array("f")
+    for i in range(n):
+        va, vb = eA["_hourly"][i], eB["_hourly"][i]
+        if math.isnan(va) or math.isnan(vb):
+            h_max.append(NAN)
+        else:
+            fa = abs(va) if eA.get("isCurrentMva") else (va * sgA)
+            fb = abs(vb) if eB.get("isCurrentMva") else (vb * sgB)
+            h_max.append(max(fa, fb))
+    return {
+        "status": "ok",
+        "isCurrentMva": all_mva_or_mixed,
+        "dualEndDivergent": True,
+        "endDiffP95MW": p95_diff,
+        "colLabel": f"保守両端MAX({eA['st_hint']}/{eB['st_hint']} Δp95={p95_diff}MW) {eA['line_name']}",
+        "_months": eA["_months"],
+        "_hours": eA["_hours"],
+        "_hourly": h_max,
+        "endpointCount": len(oriented),
+    }
+
+
+def resolve_line_total_magnitude(line_rec: dict, line_actual_by_no: dict) -> dict:
+    """
+    上位送電線ゲート・77kV送電線N-1チェック用：送電線1本の総潮流（最大側）を取得。
+    """
+    lno = line_rec["line_no"]
+    eps = [e for e in (line_actual_by_no.get(lno) or []) if e.get("isComplete") and e.get("_hourly") is not None]
+    if not eps:
+        return None
+    # 複数端がある場合は、各時刻で最大絶対値（安全側）を採用（二重計上は絶対禁止）
+    if len(eps) == 1:
+        e0 = eps[0]
+        return {
+            "peakMW": max(e0["peakForwardMW"], e0["peakReverseMW"]),
+            "p999MW": e0["p999ForwardMW"],
+            "p99MW": e0["p99ForwardMW"],
+            "isCurrentMva": e0["isCurrentMva"],
+            "colLabel": e0["colLabel"],
+            "_hourly": e0["_hourly"],
+            "op_cap": float(line_rec.get("op_cap") or 0.0),
+            "circuits": int(line_rec.get("circuits") or 1),
+        }
+    n = min(len(e["_hourly"]) for e in eps)
+    h_abs = array("f")
+    for i in range(n):
+        mx = 0.0
+        any_nan = False
+        for e in eps:
+            v = e["_hourly"][i]
+            if math.isnan(v):
+                any_nan = True
+                break
+            av = abs(v)
+            if av > mx:
+                mx = av
+        h_abs.append(NAN if any_nan else mx)
+    agg = aggregate_signed_hourly(eps[0]["_months"], eps[0]["_hours"], h_abs, scale=1.0, phys_limit_mw=6000.0)
+    if not agg:
+        return None
+    return {
+        "peakMW": agg["peakForwardMW"],
+        "p999MW": agg["p999ForwardMW"],
+        "p99MW": agg["p99ForwardMW"],
+        "isCurrentMva": any(e["isCurrentMva"] for e in eps),
+        "colLabel": f"両端最大({lno} {line_rec['line_name']})",
+        "_hourly": h_abs,
+        "op_cap": float(line_rec.get("op_cap") or 0.0),
+        "circuits": int(line_rec.get("circuits") or 1),
+    }
+
+
+def sum_hourly_series_strict(series_list: list) -> tuple:
+    """
+    複数系列を同時刻合算（1本でもNaNの時刻は必ずNaN）。
+    また、複数線間の切替・入れ替わりパターン（片方が0MWの時に他方が>=2MW）を検知する。
+    """
+    n = min(len(s["_hourly"]) for s in series_list)
+    out = array("f")
+    alt_hours = 0
+    for i in range(n):
+        tot = 0.0
+        any_nan = False
+        has_zero = False
+        has_active = False
+        for s in series_list:
+            v = s["_hourly"][i]
+            if math.isnan(v):
+                any_nan = True
+                break
+            av = abs(v)
+            if av < 0.5:
+                has_zero = True
+            if av >= 2.0:
+                has_active = True
+            tot += v
+        if any_nan:
+            out.append(NAN)
+        else:
+            out.append(tot)
+            if len(series_list) >= 2 and has_zero and has_active:
+                alt_hours += 1
+    return series_list[0]["_months"][:n], series_list[0]["_hours"][:n], out, alt_hours
+
+
+def evaluate_dist_flow_strict(rec: dict, tp: dict, line_actual_by_no: dict, tr_actual: dict, all_sub_names: dict) -> dict:
+    """
+    配電用変電所1件の8,760h潮流を厳格4階層で評価する（ボロノイ按分・CSV決め打ちは完全廃止）。
+    戻り値の kind:
+      - 'dedicated_mw'      : 真の放射状末端専用線（MW公式矢印・両端一致・完全合算）
+      - 'mva_terminal'      : 末端専用線のMVA(＊)上界系列（abs(v)*1.00）
+      - 'flow_balance'      : 収支計算（入−出）全4条件＋残差パッド成立
+      - 'shared_inflow_sum' : 全流入線同時刻合算（上限保証チェック用 or 上位参考）
+      - 'parent_tr_upper'   : 直上77/22・77/33変圧器実績（22/6.6・33/6.6用）
+      - 'unmeasurable'      : 欠測・回線不完全・符号不明・実績なし
+    """
+    sno, rname, op_cap = rec["sub_no"], rec["raw_name"], float(rec["op_cap"])
+    in_lines = tp.get("all_in_lines") or []
+    out_lines = tp.get("all_out_lines") or []
+    co_upper = tp.get("co_located_upper") or []
+    ded_ln = tp.get("dedicated_line")
+
+    # 1) 真の放射状末端専用線チェック
+    if ded_ln and not tp.get("has_co_upper"):
+        rl = resolve_line_for_node(ded_ln, sno, rname, line_actual_by_no, all_sub_names, prefer_local_end=False)
+        if rl["status"] == "ok":
+            agg = aggregate_signed_hourly(rl["_months"], rl["_hours"], rl["_hourly"], scale=1.0, phys_limit_mw=max(op_cap * 3.0, 200.0))
+            if agg:
+                if not rl["isCurrentMva"] and not rl["dualEndDivergent"]:
+                    return {
+                        "kind": "dedicated_mw", "agg": agg, "isCurrentMva": False,
+                        "dualEndDivergent": False, "endDiffP95MW": rl["endDiffP95MW"],
+                        "colLabel": f"[専用線実測MW] {rl['colLabel']}",
+                        "altSwitchHours": 0, "residualPadMW": 0.0, "failReason": "",
+                        "supplyLines": [ded_ln],
+                    }
+                if rl["isCurrentMva"] and not rl["dualEndDivergent"]:
+                    return {
+                        "kind": "mva_terminal", "agg": agg, "isCurrentMva": True,
+                        "dualEndDivergent": False, "endDiffP95MW": rl["endDiffP95MW"],
+                        "colLabel": f"[末端MVA上界×1.00] {rl['colLabel']}",
+                        "altSwitchHours": 0, "residualPadMW": 0.0, "failReason": "",
+                        "supplyLines": [ded_ln],
+                    }
+                # 両端乖離がある場合は専用線にせず shared_inflow_sum（上限保証候補）へ落とす
+                return {
+                    "kind": "shared_inflow_sum", "agg": agg, "isCurrentMva": rl["isCurrentMva"],
+                    "dualEndDivergent": True, "endDiffP95MW": rl["endDiffP95MW"],
+                    "colLabel": f"[両端乖離・上限参照] {rl['colLabel']}",
+                    "altSwitchHours": 0, "residualPadMW": 0.0,
+                    "failReason": f"両端乖離Δp95={rl['endDiffP95MW']}MW",
+                    "supplyLines": [ded_ln],
+                }
+        else:
+            return {
+                "kind": "unmeasurable", "agg": None, "isCurrentMva": False,
+                "dualEndDivergent": False, "endDiffP95MW": 0.0,
+                "colLabel": "", "altSwitchHours": 0, "residualPadMW": 0.0,
+                "failReason": rl["reason"], "incompleteCode": rl["status"],
+                "supplyLines": [ded_ln],
+            }
+
+    # 2) 中継ノードの厳格収支計算（入 − 出 − 構内上位Tr）
+    #    条件: 全流入・全流出が完全MW列（＊禁止）＋ 構内上位Trがあれば全計測済 ＋ 通過潮流 <= 2.0*op_cap ＋ min >= -1.0MW
+    if in_lines and out_lines:
+        fb_ok = True
+        in_res, out_res, co_tr_res = [], [], []
+        for ln in in_lines:
+            r = resolve_line_for_node(ln, sno, rname, line_actual_by_no, all_sub_names, prefer_local_end=True)
+            if r["status"] != "ok" or r["isCurrentMva"]:
+                fb_ok = False
+                break
+            in_res.append(r)
+        if fb_ok:
+            for ln in out_lines:
+                # 流出線は target_sno への流入方向で取ると負になる → そのまま足せば (入 - 出) になる！
+                r = resolve_line_for_node(ln, sno, rname, line_actual_by_no, all_sub_names, prefer_local_end=True)
+                if r["status"] != "ok" or r["isCurrentMva"]:
+                    fb_ok = False
+                    break
+                out_res.append(r)
+        if fb_ok and co_upper:
+            for cu in co_upper:
+                tst = tr_actual.get((cu["sub_no"], cu["v1_kv"], cu["v2_kv"])) or tr_actual.get((cu["sub_no"], "", ""))
+                if not tst or not tst.get("isComplete") or tst.get("_hourly") is None:
+                    fb_ok = False
+                    break
+                co_tr_res.append(tst)
+
+        if fb_ok:
+            all_parts = in_res + out_res
+            n = min([len(x["_hourly"]) for x in all_parts] + ([len(t["_hourly"]) for t in co_tr_res] if co_tr_res else [999999]))
+            net_arr = array("f")
+            in_max = out_max = 0.0
+            for i in range(n):
+                s_in = s_out = s_co = 0.0
+                any_nan = False
+                for r in in_res:
+                    v = r["_hourly"][i]
+                    if math.isnan(v):
+                        any_nan = True
+                        break
+                    s_in += v
+                if not any_nan:
+                    for r in out_res:
+                        v = r["_hourly"][i]
+                        if math.isnan(v):
+                            any_nan = True
+                            break
+                        # r["_hourly"] は target_sno への流入方向なので、流出量は -v
+                        s_out += (-v)
+                if not any_nan:
+                    for t in co_tr_res:
+                        v = t["_hourly"][i]
+                        if math.isnan(v):
+                            any_nan = True
+                            break
+                        s_co += v
+                if any_nan:
+                    net_arr.append(NAN)
+                else:
+                    if abs(s_in) > in_max:
+                        in_max = abs(s_in)
+                    if abs(s_out) > out_max:
+                        out_max = abs(s_out)
+                    net_arr.append(s_in - s_out - s_co)
+
+            fb_agg = aggregate_signed_hourly(in_res[0]["_months"][:n], in_res[0]["_hours"][:n], net_arr, scale=1.0, phys_limit_mw=max(op_cap * 3.0, 200.0))
+            if (
+                fb_agg
+                and fb_agg["missingRatio"] <= MAX_MISSING_RATIO
+                and out_max <= op_cap * 2.0
+                and fb_agg["minSignedMW"] >= -1.0
+                and (op_cap * 0.10) <= fb_agg["peakForwardMW"] <= (op_cap * 1.15)
+            ):
+                # Claude #1: 残差（計測誤差 2%×(入+出)＋負側残差）を安全マージンへ上乗せ
+                neg_res = abs(min(0.0, fb_agg["minSignedMW"]))
+                res_pad = round(max(1.0, 0.02 * (in_max + out_max) + neg_res), 2)
+                return {
+                    "kind": "flow_balance", "agg": fb_agg, "isCurrentMva": False,
+                    "dualEndDivergent": False, "endDiffP95MW": 0.0,
+                    "colLabel": f"[収支計算 入{len(in_res)}−出{len(out_res)} / 通過{out_max:.1f}MW / 誤差加算+{res_pad}MW]",
+                    "altSwitchHours": 0, "residualPadMW": res_pad,
+                    "flowBalanceInfo": {
+                        "inLines": len(in_res), "outLines": len(out_res), "coTrs": len(co_tr_res),
+                        "inMaxMW": round(in_max, 2), "outMaxMW": round(out_max, 2),
+                        "minNetMW": fb_agg["minSignedMW"], "residualPadMW": res_pad,
+                    },
+                    "failReason": "", "supplyLines": in_lines,
+                }
+
+    # 3) 全流入線の同時刻合算（共有線・複数流入線・上限保証判定用）
+    if in_lines:
+        resolved_ins = []
+        any_inc_reason = ""
+        any_inc_code = ""
+        for ln in in_lines:
+            r = resolve_line_for_node(ln, sno, rname, line_actual_by_no, all_sub_names, prefer_local_end=False)
+            if r["status"] != "ok":
+                any_inc_reason = r["reason"]
+                any_inc_code = r["status"]
+                resolved_ins = []
+                break
+            resolved_ins.append(r)
+
+        if resolved_ins:
+            ms, hs, summed, alt_hrs = sum_hourly_series_strict(resolved_ins)
+            agg = aggregate_signed_hourly(ms, hs, summed, scale=1.0, phys_limit_mw=6000.0)
+            if agg and agg["missingRatio"] <= MAX_MISSING_RATIO:
+                is_mva = any(r["isCurrentMva"] for r in resolved_ins)
+                div_any = any(r["dualEndDivergent"] for r in resolved_ins)
+                max_diff = max(r["endDiffP95MW"] for r in resolved_ins)
+                lbls = " + ".join(r["colLabel"] for r in resolved_ins)
+                return {
+                    "kind": "shared_inflow_sum", "agg": agg, "isCurrentMva": is_mva,
+                    "dualEndDivergent": div_any, "endDiffP95MW": max_diff,
+                    "colLabel": f"[流入{len(resolved_ins)}線合算] {lbls}",
+                    "altSwitchHours": alt_hrs, "residualPadMW": 0.0, "failReason": "",
+                    "supplyLines": in_lines,
+                }
+            return {
+                "kind": "unmeasurable", "agg": None, "isCurrentMva": False,
+                "dualEndDivergent": False, "endDiffP95MW": 0.0,
+                "colLabel": "", "altSwitchHours": alt_hrs, "residualPadMW": 0.0,
+                "failReason": "複数流入線合算で欠測率5%超", "incompleteCode": "incomplete",
+                "supplyLines": in_lines,
+            }
+        else:
+            # 流入線が1本でも欠けたら合算不能（UNKNOWN）
+            return {
+                "kind": "unmeasurable", "agg": None, "isCurrentMva": False,
+                "dualEndDivergent": False, "endDiffP95MW": 0.0,
+                "colLabel": "", "altSwitchHours": 0, "residualPadMW": 0.0,
+                "failReason": any_inc_reason, "incompleteCode": any_inc_code or "incomplete",
+                "supplyLines": in_lines,
+            }
+
+    # 4) 22/6.6kV・33/6.6kV の親変圧器（77/22kV・77/33kV）実績参照
+    ptr = tp.get("parent_upper_tr")
+    if ptr and ptr.get("v2_kv") == rec["v1_kv"]:
+        tst = tr_actual.get((ptr["sub_no"], ptr["v1_kv"], ptr["v2_kv"])) or tr_actual.get((ptr["sub_no"], "", ""))
+        if tst and tst.get("isComplete") and tst.get("_hourly") is not None:
+            agg = aggregate_signed_hourly(tst["_months"], tst["_hours"], tst["_hourly"], scale=1.0, phys_limit_mw=6000.0)
+            if agg:
+                return {
+                    "kind": "parent_tr_upper", "agg": agg, "isCurrentMva": False,
+                    "dualEndDivergent": False, "endDiffP95MW": 0.0,
+                    "colLabel": f"[親変圧器実績] {tst['colLabel']}",
+                    "altSwitchHours": 0, "residualPadMW": 0.0, "failReason": "",
+                    "parentTrRec": ptr, "supplyLines": [],
+                }
+
+    return {
+        "kind": "unmeasurable", "agg": None, "isCurrentMva": False,
+        "dualEndDivergent": False, "endDiffP95MW": 0.0,
+        "colLabel": "", "altSwitchHours": 0, "residualPadMW": 0.0,
+        "failReason": f"{rec['volt']}送電線・親変圧器の実績紐付なし",
+        "incompleteCode": "no_actual_data",
+        "supplyLines": [],
+    }
+
+
+def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_actual: dict) -> dict:
+    """
+    全上流ホップ（77kV送電線・77/22,33kV変圧器・154/77,275/77kV変圧器・154kV線）の
+    実績逼迫度・77kV送電線N-1・残り+2.1MVA枠数を統一式で判定する。
+    ※ 154kv_less_line.csv の運用容量は2回線以上で既にN-1(1回線定格)のため二重割りしない。
+    """
+    hops = []
+    # 1) 経路上の送電線すべて（供給線含む）
+    seen_l = set()
+    for ln in list(tp.get("all_in_lines") or []) + list(tp.get("path_lines") or []):
+        if not ln or ln["line_no"] in seen_l:
+            continue
+        seen_l.add(ln["line_no"])
+        op = float(ln.get("op_cap") or 0.0)
+        if op <= 0:
+            continue
+        lm = resolve_line_total_magnitude(ln, line_actual_by_no)
+        if not lm:
+            continue
+        pk = lm["peakMW"]
+        # 基幹線(154kV以上)でCSVが複数回線束ねており peak > op_cap*1.5 のように定義不整合な列は誤爆防止のためスキップ
+        if ln.get("is_trunk") and pk > op * 1.50:
+            continue
+        util = round((pk / op) * 100.0, 1)
+        rem = round(op - pk, 2)
+        # 送電線N-1（154kv_less_line.csv の op_cap は2回線以上で既にN-1定格のため二重割りしない）
+        # 真の逼迫: N-1運用容量を直接超過(pk+2.1 > op)、または負荷率>=92%かつ残余<5MW
+        congested = (pk + DC_LOAD_MVA > op) or (util >= 92.0 and rem < 5.0)
+        line_n1_ok = (pk + DC_LOAD_MVA <= op * 0.95)
+        hops.append({
+            "type": "line",
+            "id": ln["line_no"],
+            "name": f"{ln['line_name']}({ln['line_no']} {ln['volt_kv']}kV {ln['circuits']}回線)",
+            "peakMW": round(pk, 2),
+            "opCapMW": round(op, 1),
+            "utilPct": util,
+            "remMW": rem,
+            "n1FirmMW": round(op, 1),
+            "n1RemMW": rem,
+            "congested": congested,
+            "lineN1Ok": line_n1_ok,
+            "isSupplyLine": ln["line_no"] in {x["line_no"] for x in (tp.get("all_in_lines") or [])},
+        })
+
+    # 2) 上流変圧器すべて（77/22, 77/33, 154/77, 275/77）
+    # ※ 154kv_more_trans.csv および 77/22・77/33 の「運用容量値(op_cap)」は既に関電公式のN-1/系統運用上限。
+    #    427MW〜712MW級の大型275/77kV変圧器で残余35〜55MWあるのに85%で一律NGにしないよう、
+    #    真の逼迫は「pk + 2.1 > op_cap（100%超過）」または「負荷率>=90%かつ残余<5MW」で判定する。
+    seen_t = set()
+    for tr in (tp.get("upstream_trs") or []):
+        tk = (tr["sub_no"], tr["v1_kv"], tr["v2_kv"])
+        if tk in seen_t:
+            continue
+        seen_t.add(tk)
+        if parse_num(tr.get("v1_kv"), 0) >= 500:
+            continue
+        op = float(tr.get("op_cap") or 0.0)
+        bank = int(tr.get("bank") or 1)
+        if op <= 0:
+            continue
+        tst = tr_actual.get(tk) or tr_actual.get((tr["sub_no"], "", ""))
+        if not tst or not tst.get("isComplete"):
+            continue
+        pk = float(tst["peakForwardMW"] or 0.0)
+        util = round((pk / op) * 100.0, 1)
+        rem = round(op - pk, 2)
+        congested = (pk + DC_LOAD_MVA > op) or (util >= 90.0 and rem < 5.0)
+        hops.append({
+            "type": "transformer",
+            "id": tr["sub_no"],
+            "name": f"{tr['raw_name']}({tr['sub_no']} {tr['volt']} {bank}B)",
+            "peakMW": round(pk, 2),
+            "opCapMW": round(op, 1),
+            "utilPct": util,
+            "remMW": rem,
+            "n1FirmMW": round(op, 1),
+            "n1RemMW": rem,
+            "congested": congested,
+            "lineN1Ok": True,
+            "isSupplyLine": False,
+        })
+
+    if not hops:
+        return {
+            "hops": [],
+            "measuredCount": 0,
+            "congested": False,
+            "supplyLineN1Failed": False,
+            "supplyLineN1Ok": None,
+            "hasHeadroom": False,
+            "maxUtilPct": None,
+            "minRemMW": None,
+            "remainingSlots": None,
+            "bottleneckName": "",
+            "congestedReason": "",
+        }
+
+    worst_rem_hop = min(hops, key=lambda h: min(h["remMW"], h["n1RemMW"] if h["type"] == "transformer" and h["n1FirmMW"] > 0 else h["remMW"]))
+    worst_util_hop = max(hops, key=lambda h: h["utilPct"])
+    eff_min_rem = min(
+        min(h["remMW"], h["n1RemMW"] if (h["type"] == "transformer" and h["n1FirmMW"] > 0) else h["remMW"])
+        for h in hops
+    )
+    congested_hops = [h for h in hops if h["congested"]]
+    supply_lines = [h for h in hops if h["isSupplyLine"]]
+    supply_line_n1_failed = any(not h["lineN1Ok"] for h in supply_lines)
+    supply_line_n1_ok = (not supply_line_n1_failed) if supply_lines else None
+    has_headroom = (not congested_hops) and (worst_util_hop["utilPct"] < 70.0) and (eff_min_rem >= 5.0)
+
+    return {
+        "hops": hops,
+        "measuredCount": len(hops),
+        "congested": bool(congested_hops),
+        "supplyLineN1Failed": supply_line_n1_failed,
+        "supplyLineN1Ok": supply_line_n1_ok,
+        "hasHeadroom": has_headroom,
+        "maxUtilPct": worst_util_hop["utilPct"],
+        "minRemMW": round(eff_min_rem, 2),
+        "remainingSlots": max(0, int(eff_min_rem // DC_LOAD_MVA)),
+        "bottleneckName": worst_rem_hop["name"],
+        "congestedReason": f"{congested_hops[0]['name']} 負荷{congested_hops[0]['utilPct']}%/残{congested_hops[0]['remMW']}MW" if congested_hops else "",
     }
 
 
@@ -948,9 +1817,9 @@ def load_manual_overlays() -> dict:
 
 
 def ingest_all_kepco(use_cache: bool = False, include_trend: bool = True) -> dict:
-    """関西電力送配電の全公開CSVを取得・解析・トポロジー結合して返すメインエントリ"""
+    """関西電力送配電の全公開CSVを取得・厳格解析・トポロジー結合して返すメインエントリ"""
     t0 = time.time()
-    links = discover_kepco_links()
+    links = discover_kepco_links(skip_network=use_cache)
     cap_urls = links["capacity"]
 
     print("[INFO] 関西電力送配電 空容量CSV取得中...")
@@ -972,25 +1841,24 @@ def ingest_all_kepco(use_cache: bool = False, include_trend: bool = True) -> dic
     )
 
     topo = build_kepco_topology(dist_rows, upper_rows, local_lines, trunk_lines)
+    lines_by_no = topo["lines_by_no"]
 
-    # 最新年度の8,760h潮流実績4ファイルを取得・解析
     ll_meta = links["actual_local_line"][0]
     lt_meta = links["actual_local_tr"][0]
     kl_meta = links["actual_kikan_line"][0]
     kt_meta = links["actual_kikan_tr"][0]
 
-    print(f"[INFO] 8,760h潮流実績CSV取得・解析中 ({ll_meta['year']}年度)...")
+    print(f"[INFO] 8,760h潮流実績CSV取得・厳格合算解析中 ({ll_meta['year']}年度)...")
     b_act_ll = fetch_or_read_csv_bytes(ll_meta["url"], ll_meta["filename"], use_cache=use_cache, timeout=150)
     b_act_lt = fetch_or_read_csv_bytes(lt_meta["url"], lt_meta["filename"], use_cache=use_cache, timeout=120)
     b_act_kl = fetch_or_read_csv_bytes(kl_meta["url"], kl_meta["filename"], use_cache=use_cache, timeout=120)
     b_act_kt = fetch_or_read_csv_bytes(kt_meta["url"], kt_meta["filename"], use_cache=use_cache, timeout=120)
 
-    act_local_line = _parse_line_actual_csv(b_act_ll, is_trunk=False)
-    act_kikan_line = _parse_line_actual_csv(b_act_kl, is_trunk=True)
+    act_local_line = _parse_line_actual_csv(b_act_ll, is_trunk=False, lines_by_no=lines_by_no)
+    act_kikan_line = _parse_line_actual_csv(b_act_kl, is_trunk=True, lines_by_no=lines_by_no)
     act_local_tr = _parse_tr_actual_csv(b_act_lt, is_trunk=False)
     act_kikan_tr = _parse_tr_actual_csv(b_act_kt, is_trunk=True)
 
-    # 統合インデックス
     line_actual_by_no = {}
     for src_d in (act_kikan_line["by_line_no"], act_local_line["by_line_no"]):
         for k, v in src_d.items():
@@ -1000,12 +1868,15 @@ def ingest_all_kepco(use_cache: bool = False, include_trend: bool = True) -> dic
     tr_actual.update(act_kikan_tr)
     tr_actual.update(act_local_tr)
 
-    trend_info = compute_multiyear_line_trend(links, use_cache=use_cache) if include_trend else {}
+    trend_info = compute_multiyear_line_trend(links, lines_by_no=lines_by_no, use_cache=use_cache) if include_trend else {}
 
+    comp_local = sum(1 for v in act_local_line["by_line_no"].values() for e in v if e.get("isComplete"))
+    incomp_local = sum(1 for v in act_local_line["by_line_no"].values() for e in v if not e.get("isComplete"))
     meta = {
         "capacityUpdateNote": cap_update_note,
         "actualFlowYear": ll_meta["year"],
-        "localLineSeries": sum(len(v) for v in act_local_line["by_line_no"].values()),
+        "localLineSeriesComplete": comp_local,
+        "localLineSeriesIncomplete": incomp_local,
         "kikanLineSeries": sum(len(v) for v in act_kikan_line["by_line_no"].values()),
         "localTrSeries": len(act_local_tr) // 2,
         "kikanTrSeries": len(act_kikan_tr) // 2,
@@ -1013,8 +1884,8 @@ def ingest_all_kepco(use_cache: bool = False, include_trend: bool = True) -> dic
         "elapsedSec": round(time.time() - t0, 1),
     }
     print(
-        f"[INFO] 8,760h潮流実績解析完了 ({meta['elapsedSec']}秒): "
-        f"ローカル線={meta['localLineSeries']}列 / 基幹線={meta['kikanLineSeries']}列 / "
+        f"[INFO] 8,760h潮流実績 厳格解析完了 ({meta['elapsedSec']}秒): "
+        f"ローカル線計測端 完全={comp_local} / 不完全隔離={incomp_local} / "
         f"ローカル変圧器={meta['localTrSeries']}件 / 基幹変圧器={meta['kikanTrSeries']}件"
     )
     return {
@@ -1032,85 +1903,16 @@ def ingest_all_kepco(use_cache: bool = False, include_trend: bool = True) -> dic
     }
 
 
-def pick_best_line_series(line_no: str, sub_name: str, line_actual_by_no: dict):
-    """同一送電線Noに複数列（送電端/受電端）がある場合、対象変電所に近い列を最適選択"""
-    cands = line_actual_by_no.get(line_no) or []
-    if not cands:
-        return None
-    if len(cands) == 1:
-        return cands[0]
-    sn = nfkc(sub_name).replace("変電所", "").strip()
-    # 1) st_hint（括弧内電気所名）が対象変電所名と一致
-    for st in cands:
-        if sn and (st.get("st_hint") == sn or sn in (st.get("dst_station") or "")):
-            return st
-    # 2) MVA(符号不明)よりMW(符号付き)を優先、ピーク値が安定した列を選択
-    return min(cands, key=lambda s: (1 if s.get("isCurrentMva") else 0, -s.get("hours", 0), s.get("p99ForwardMW", 0.0)))
-
-
-def pick_best_actual_for_dist(rec: dict, tp: dict, line_actual_by_no: dict, line_actual_by_dst: dict, tr_actual: dict) -> tuple:
-    """
-    配電用変電所1件に対し最適な8,760h潮流実績を探索する。
-    戻り値: (match_kind, flow_series, equip_rec)
-      match_kind: 'dedicated_line' | 'shared_line' | 'upper_tr' | 'none'
-    """
-    raw_name = rec["raw_name"]
-    ded = tp.get("dedicated_line")
-    if ded and not tp.get("has_co_upper"):
-        st = pick_best_line_series(ded["line_no"], raw_name, line_actual_by_no)
-        if st:
-            return ("dedicated_line", st, ded)
-
-    # 流入線・経路上の送電線をすべて探索
-    seen_ln = set()
-    for ln in ([tp.get("parent_line")] + list(tp.get("all_in_lines") or []) + list(tp.get("path_lines") or [])):
-        if not ln or ln["line_no"] in seen_ln:
-            continue
-        seen_ln.add(ln["line_no"])
-        st = pick_best_line_series(ln["line_no"], raw_name, line_actual_by_no)
-        if st:
-            return ("shared_line", st, ln)
-
-    # 変電所名での直接dst照合（77kV/33kV/22kVで潮流正方向が当該変電所名になっている列）
-    sn = nfkc(raw_name).replace("変電所", "").strip()
-    for st in (line_actual_by_dst.get(sn) or []):
-        if st.get("volt_kv") == rec["v1_kv"]:
-            return ("shared_line", st, None)
-
-    # 直上変圧器（77/22kV, 77/33kV, 154/77kV, 275/77kV等）の8,760h実績
-    ptr = tp.get("parent_upper_tr")
-    if ptr:
-        tst = tr_actual.get((ptr["sub_no"], ptr["v1_kv"], ptr["v2_kv"])) or tr_actual.get((ptr["sub_no"], "", ""))
-        if tst:
-            return ("upper_tr", tst, ptr)
-
-    # 同一構内の77/22 or 77/33変圧器実績（同じ変電所敷地）
-    for cu in (tp.get("co_located_upper") or []):
-        tst = tr_actual.get((cu["sub_no"], cu["v1_kv"], cu["v2_kv"])) or tr_actual.get((cu["sub_no"], "", ""))
-        if tst:
-            return ("upper_tr", tst, cu)
-
-    return ("none", None, None)
-
-
 if __name__ == "__main__":
     res = ingest_all_kepco(use_cache=True, include_trend=False)
     topo_map = res["topo"]["by_dist_key"]
     l_act = res["line_actual_by_no"]
     t_act = res["tr_actual"]
+    names = res["topo"]["all_sub_names"]
     cnt = defaultdict(int)
     for r in res["dist_rows"]:
         key = (r["sub_no"], r["v1_kv"], r["v2_kv"])
         tp = topo_map.get(key, {})
-        ded = tp.get("dedicated_line")
-        pln = tp.get("parent_line")
-        ptr = tp.get("parent_upper_tr")
-        if ded and pick_best_line_series(ded["line_no"], r["raw_name"], l_act) and not tp.get("has_co_upper"):
-            cnt["dedicated_line_actual"] += 1
-        elif pln and pick_best_line_series(pln["line_no"], r["raw_name"], l_act):
-            cnt["shared_line_actual"] += 1
-        elif ptr and (t_act.get((ptr["sub_no"], ptr["v1_kv"], ptr["v2_kv"])) or t_act.get((ptr["sub_no"], "", ""))):
-            cnt["upper_tr_actual"] += 1
-        else:
-            cnt["csv_only"] += 1
-    print("[SELF-TEST] 6.6kV配電用変電所の8,760h実績紐付け内訳:", dict(cnt))
+        ev = evaluate_dist_flow_strict(r, tp, l_act, t_act, names)
+        cnt[ev["kind"]] += 1
+    print("[SELF-TEST v2.0] 6.6kV配電用変電所の厳格潮流評価内訳:", dict(cnt))

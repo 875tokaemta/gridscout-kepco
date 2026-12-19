@@ -84,7 +84,9 @@ jobs:
           MLIT_API_KEY: ${{ secrets.MLIT_API_KEY }}
           URBAN_MAX_TILES: ${{ inputs.urban_max_tiles || '250' }}
           URBAN_MAX_RUNTIME_SEC: ${{ inputs.urban_max_runtime_sec || '240' }}
-        run: python scripts/fetch_kepco.py
+        run: |
+          python scripts/fetch_kepco.py
+          python scripts/test_kepco_v2.py
 
       - name: Commit updated data if changed
         run: |
