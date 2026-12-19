@@ -135,7 +135,7 @@
               </label>
             </div>
             <div class="flex items-center gap-2 flex-wrap text-xs">
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-900 text-white border border-slate-700 cursor-pointer select-none font-bold" title="OFFにすると1バンク構成やN-1余力不足の変電所も1MW級・単機許容前提で再評価します">
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-900 text-white border border-slate-700 cursor-pointer select-none font-bold" title="OFF時は「DC側がN-1を求めない場合の候補（関電側の系統N-1基準で否定される可能性あり）」を青色(非N-1候補)で別表示します">
                 <input id="q-require-n1" type="checkbox" checked onchange="onToggleRequireN1()" class="accent-emerald-400" />
                 <span>🛡 N-1必須</span>
                 <span id="n1-mode-note" class="text-[10px] text-emerald-300 font-normal">(ON:標準)</span>

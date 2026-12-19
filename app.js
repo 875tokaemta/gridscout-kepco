@@ -49,10 +49,10 @@ const ZONING_GROUP_META = {
   white:   { label: '用途指定なし(白地)',    short: '白地',   icon: '🌿', hex: '#059669', badgeCls: 'bg-teal-100 text-teal-900 border-teal-400' }
 };
 
-let TEPCO_PREFS = ['大阪府','京都府','兵庫県','奈良県','滋賀県','和歌山県','福井県','三重県','岐阜県'];
-let payloadMeta = { schemaVersion: '', snapshotDate: '', updatedAt: '', modelVersion: '', urbanPlanStats: null, hazardStats: null };
+let KEPCO_PREFS = ['大阪府','京都府','兵庫県','奈良県','滋賀県','和歌山県','福井県','三重県','岐阜県'];
+let payloadMeta = { schemaVersion: '', snapshotDate: '', updatedAt: '', modelVersion: '', urbanPlanStats: null, hazardStats: null, welcomeZoneMeta: null };
 let substations = [];
-let selectedPrefs = new Set(TEPCO_PREFS);
+let selectedPrefs = new Set(KEPCO_PREFS);
 let selectedTokyoBands = new Set(['0_30', '30_60', '60_100', 'over_100']);
 let lastResults = [];
 let selectedId = null;
@@ -164,15 +164,21 @@ function getVerdictInfo(s) {
     const tierShort = tier === 'pass_dedicated_mw' ? '専用線MW'
       : (tier === 'pass_mva_upper_bound' ? 'MVA上限'
       : (tier === 'pass_flow_balance' ? '収支計算' : '上限保証'));
-    const bandLbl = band === 'ample' ? '余裕(≥5MW)' : 'ギリギリ(0-5MW)';
-    const bandCls = band === 'ample' ? 'bg-emerald-100 text-emerald-950 border-emerald-400' : 'bg-amber-100 text-amber-950 border-amber-400';
+    const isNoN1OnlyPass = !reqN1 && s?.verdict !== 'PASS';
+    const bandLbl = isNoN1OnlyPass ? '非N-1(系統N-1否認懸念あり)' : (band === 'ample' ? '余裕(≥5MW)' : 'ギリギリ(0-5MW)');
+    const bandCls = isNoN1OnlyPass
+      ? 'bg-sky-100 text-sky-950 border-sky-400'
+      : (band === 'ample' ? 'bg-emerald-100 text-emerald-950 border-emerald-400' : 'bg-amber-100 text-amber-950 border-amber-400');
+    const marginDisplay = marginVal != null ? (Number(marginVal) >= 10.0 ? '10MW以上' : `${marginVal}MW`) : '—';
     return {
-      verdict: 'PASS', tier, code, label, isPass: true, isUnk2: false, isUnk3: false, isFail: false,
-      shortBadge: `🟢PASS(${tierShort})`,
-      fullBadge: `🟢 PASS（${tierShort}）`,
-      badgeCls: 'bg-emerald-600 text-white border-emerald-700',
-      pinHex: '#10b981',
-      marginVal, marginText: marginVal != null ? `${marginVal}MW` : '—',
+      verdict: 'PASS', tier, code, label, isPass: true, isNoN1OnlyPass, isUnk2: false, isUnk3: false, isFail: false,
+      shortBadge: isNoN1OnlyPass ? `🔵非N-1候補(${tierShort})` : `🟢PASS(${tierShort})`,
+      fullBadge: isNoN1OnlyPass
+        ? `🔵 DC側がN-1を求めない場合の候補（${tierShort}・関電側の系統N-1基準で否定される可能性あり）`
+        : `🟢 PASS（${tierShort}）`,
+      badgeCls: isNoN1OnlyPass ? 'bg-sky-600 text-white border-sky-700' : 'bg-emerald-600 text-white border-emerald-700',
+      pinHex: isNoN1OnlyPass ? '#0284c7' : '#10b981',
+      marginVal, marginText: marginVal != null ? `${marginVal}MW` : '—', marginDisplay,
       band, bandLbl, bandCls
     };
   }
@@ -246,10 +252,11 @@ function getHazardInfo(s) {
   const hz = (s && typeof s.hazard === 'object' && s.hazard) ? s.hazard : null;
   if (!hz || hz.status !== 'ok') {
     const st = hz?.status || 'none';
-    const sub = st === 'unknown' ? 'ハザード未取得' : (st === 'deferred' ? 'ハザード待機' : 'ハザード未判定');
+    const isApprox = s?.coordAccuracy === 'approx_geocoded';
+    const sub = isApprox ? '⚠位置概算(ハザード参考未判定)' : (st === 'unknown' ? 'ハザード未取得' : (st === 'deferred' ? 'ハザード待機' : 'ハザード未判定'));
     return {
       hasData: false, status: st, directHazard: false, directReasons: [], around1kmFloodPct: null,
-      shortLabel: sub, fullLabel: sub, badgeCls: 'bg-slate-100 text-slate-500 border-slate-300'
+      shortLabel: sub, fullLabel: sub, badgeCls: isApprox ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-slate-100 text-slate-500 border-slate-300'
     };
   }
   const ap = hz.around1kmFloodPct != null ? Number(hz.around1kmFloodPct) : null;
@@ -344,8 +351,9 @@ function getUrbanInfo(s) {
   const cat = up && up.category && URBAN_PLAN_META[up.category] ? up.category : null;
   if (!cat) {
     const st = up?.status || 'none';
-    const sub = st === 'deferred_limit' ? '次回取得待' : (st === 'skipped_no_api_key' ? 'キー未設定' : (st === 'not_eligible' ? '座標未確定' : '未取得'));
-    return { hasData: false, category: null, label: `都計:${sub}`, short: sub, icon: '◽', hex: '#94a3b8', badgeCls: 'bg-slate-100 text-slate-500 border-slate-300', zoneName: '', dcSuitability: '', polygons: [] };
+    const isApprox = s?.coordAccuracy === 'approx_geocoded';
+    const sub = isApprox ? '位置概算(要確認)' : (st === 'deferred_limit' ? '次回取得待' : (st === 'skipped_no_api_key' ? 'キー未設定' : (st === 'not_eligible' ? '座標未確定' : '未取得')));
+    return { hasData: false, category: null, label: `都計:${sub}`, short: sub, icon: isApprox ? '⚠' : '◽', hex: '#94a3b8', badgeCls: isApprox ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-slate-100 text-slate-500 border-slate-300', zoneName: '', dcSuitability: '', polygons: [] };
   }
   const m = URBAN_PLAN_META[cat];
   return {
@@ -498,13 +506,13 @@ function updateVerdictBarCounts() {
   const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
   setT('cnt-v-pass', cPass); setT('cnt-v-unk2', cUnk2); setT('cnt-v-unk3', cUnk3); setT('cnt-v-fail', cFail);
   const noteEl = document.getElementById('n1-mode-note');
-  if (noteEl) noteEl.textContent = isRequireN1Mode() ? '(ON:標準)' : '(OFF:1MW級･単機許容)';
+  if (noteEl) noteEl.textContent = isRequireN1Mode() ? '(ON:標準)' : '(OFF:DC非N-1候補･系統N-1否認懸念あり)';
 }
 
 function onToggleRequireN1() {
   updateVerdictBarCounts();
   executeSearch(false);
-  showToast(isRequireN1Mode() ? '🛡 N-1必須モード(ON)に切り替えました' : '⚡ N-1非必須モード(OFF: 1MW級･単機許容)に切り替えました');
+  showToast(isRequireN1Mode() ? '🛡 N-1必須モード(ON)に切り替えました' : '🔵 N-1非必須モード(OFF: DC側がN-1を求めない場合の候補・関電側の系統N-1基準で否定される可能性あり)');
 }
 
 function updateTopDistributionBadge() {
@@ -539,9 +547,10 @@ async function reloadLatestJson(manual = false) {
     payloadMeta = {
       schemaVersion: json.schemaVersion || '', snapshotDate: json.snapshotDate || '',
       updatedAt: json.updatedAt || '', modelVersion: json.modelVersion || '',
-      urbanPlanStats: json.urbanPlanStats || null, hazardStats: json.hazardStats || null
+      urbanPlanStats: json.urbanPlanStats || null, hazardStats: json.hazardStats || null,
+      welcomeZoneMeta: json.welcomeZoneMeta || null
     };
-    arr.forEach(s => { if (s.pref && !TEPCO_PREFS.includes(s.pref)) { TEPCO_PREFS.push(s.pref); selectedPrefs.add(s.pref); } });
+    arr.forEach(s => { if (s.pref && !KEPCO_PREFS.includes(s.pref)) { KEPCO_PREFS.push(s.pref); selectedPrefs.add(s.pref); } });
     const hzOk = arr.filter(x => x.hazard?.status === 'ok').length;
     const hzNg = arr.filter(x => x.hazard?.directHazard).length;
     const infraCnt = arr.filter(x => x.infraEvaluated).length;
@@ -565,13 +574,13 @@ async function reloadLatestJson(manual = false) {
 }
 
 function renderPrefSelector() {
-  document.getElementById('pref-selector-grid').innerHTML = TEPCO_PREFS.map(p => {
+  document.getElementById('pref-selector-grid').innerHTML = KEPCO_PREFS.map(p => {
     const cnt = substations.filter(s => s.pref === p).length, act = selectedPrefs.has(p), warn = (p === '和歌山県' || p === '三重県');
     return `<button type="button" onclick="togglePref('${p}')" class="pref-chip px-2.5 py-1 rounded-lg border text-xs font-bold transition flex items-center gap-1 ${act ? 'active shadow-sm' : (warn ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-white text-slate-600 border-slate-300')}"><span>${warn ? '⚠' : ''}${p}</span><span class="text-[10px] px-1.5 rounded-full ${act ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500'}">${cnt}</span></button>`;
   }).join('');
 }
 function togglePref(p) { selectedPrefs.has(p) ? selectedPrefs.delete(p) : selectedPrefs.add(p); renderPrefSelector(); executeSearch(false); }
-function selectAllPrefs(all) { selectedPrefs = all ? new Set(TEPCO_PREFS) : new Set(); renderPrefSelector(); executeSearch(false); }
+function selectAllPrefs(all) { selectedPrefs = all ? new Set(KEPCO_PREFS) : new Set(); renderPrefSelector(); executeSearch(false); }
 function selectFocusPrefs() { selectedPrefs = new Set(['滋賀県', '京都府', '奈良県', '兵庫県']); renderPrefSelector(); executeSearch(false); }
 
 function applyPreset(mode) {
@@ -1671,10 +1680,12 @@ function renderRankingList() {
   el.innerHTML = lastResults.slice(0, 120).map((it, idx) => {
     const vi = getVerdictInfo(it), activeBn = getActiveBN(it), sel = it.id === selectedId;
     const gBn = getGridBN(it);
-    const boxStyle = vi.isPass
-      ? (activeBn != null ? rankBadgeCls(getRankFromBN(activeBn)) : 'bg-emerald-600 text-white')
-      : (vi.isUnk2 ? 'bg-amber-500 text-white' : (vi.isFail ? 'bg-rose-600 text-white' : 'bg-slate-500 text-white'));
-    const boxTop = vi.isPass ? 'PASS' : (vi.isUnk2 ? '上位OK' : (vi.isFail ? 'FAIL' : 'UNK'));
+    const boxStyle = vi.isNoN1OnlyPass
+      ? 'bg-sky-600 text-white'
+      : (vi.isPass
+        ? (activeBn != null ? rankBadgeCls(getRankFromBN(activeBn)) : 'bg-emerald-600 text-white')
+        : (vi.isUnk2 ? 'bg-amber-500 text-white' : (vi.isFail ? 'bg-rose-600 text-white' : 'bg-slate-500 text-white')));
+    const boxTop = vi.isNoN1OnlyPass ? '非N-1' : (vi.isPass ? 'PASS' : (vi.isUnk2 ? '上位OK' : (vi.isFail ? 'FAIL' : 'UNK')));
     const boxNum = vi.isPass ? (activeBn != null ? `${activeBn}点` : 'OK') : '—';
     const m2m = getM2ConfMeta(it), cam = getCoordAccMeta(it.coordAccuracy), bz = getKepcoBessInfo(it);
     const ui = getUrbanInfo(it), zi = getZoningInfo(it), hi = getHazardInfo(it), n1i = getN1MarginInfo(it), tkm = getTokyoDistKm(it), im = it.infraMetrics || {};
@@ -1712,9 +1723,10 @@ function renderRankingList() {
       <div class="mt-2 flex flex-wrap gap-1 text-[10px]">
         <span class="px-1.5 py-0.5 rounded border font-bold ${cam.cls}">${cam.short}</span>
         ${vi.isPass
-          ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200 font-mono font-bold">実績ベース余力(先約未反映):${vi.marginText}${n1i.val != null ? ` / N-1残:${n1i.val}MW` : ''} / 最大:${it.actualPeakForwardMW ?? '-'}MW</span>`
+          ? `<span class="px-1.5 py-0.5 rounded ${vi.isNoN1OnlyPass ? 'bg-sky-50 text-sky-900 border-sky-300' : 'bg-emerald-50 text-emerald-900 border-emerald-200'} border font-mono font-bold" title="通常時実測余力(参考生値): ${vi.marginText} ※申込済・先約BESS/DC未反映">${n1i.val != null && !vi.isNoN1OnlyPass ? `N-1残:${n1i.val}MW(基準2.1MVA) / ` : ''}通常余力:${vi.marginDisplay || vi.marginText} / 最大:${it.actualPeakForwardMW ?? '-'}MW</span>`
           : `<span class="px-1.5 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-300 font-mono font-bold">実績ベース余力:${esc(vi.marginText)}${upSlotsTxt ? ` / ${esc(upSlotsTxt)}` : ''}</span>`}
-        ${it.welcomeZoneRef?.matched ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-500 font-extrabold" title="関電公式ウェルカムゾーン(6.6kV)クロス照合・参考表示: ${esc(it.welcomeZoneRef.address || '')}">🌟関電WZ:${esc(it.welcomeZoneRef.zoneName)}(${it.welcomeZoneRef.distKm}km/6.6kV:${esc(it.welcomeZoneRef.leadText66kV)})</span>` : ''}
+        ${(vi.isPass && !vi.isNoN1OnlyPass && n1i.val != null && n1i.val < 3.1) ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-500 font-extrabold" title="N-1残が2.1+1.0MW未満のため計測誤差による逆転リスクに注意">⚠N-1余裕小(&lt;3.1MW)</span>` : ''}
+        ${it.welcomeZoneRef?.matched ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-500 font-extrabold" title="関電公式ウェルカムゾーン(6.6kV)クロス照合・参考表示(取得日:${esc(payloadMeta.welcomeZoneMeta?.fetchedAt || '-')}): ${esc(it.welcomeZoneRef.address || '')}">🌟関電WZ:${esc(it.welcomeZoneRef.zoneName)}(${it.welcomeZoneRef.distKm}km/6.6kV:${esc(it.welcomeZoneRef.leadText66kV)})</span>` : ''}
         ${it.genOffsetWarning ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-400 font-bold" title="配下に発電設備があり昼間需要が相殺されている可能性">⚠発電相殺注意${it.actualNightMax19to23MW != null ? `(夜${it.actualNightMax19to23MW}MW)` : ''}</span>` : ''}
         ${it.isDowntownUnderground ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-950 border border-purple-400 font-bold" title="都心部地中配電エリア：無償こう長目安150m（超過目安26,840円/m・2026年12月託送約款確認・要最新確認）">🏙都心･地中配電(目安150m)</span>` : ''}
         ${it.upstreamRaceWarning ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-400 font-bold">⚠上位枠枯渇レース(残${it.upstreamRemainingSlots}枠/兄弟${sib})</span>` : (sib >= 5 ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 font-bold">上位兄弟${sib}件${upSlotsTxt ? '･' + upSlotsTxt : ''}</span>` : '')}
@@ -1795,7 +1807,7 @@ function renderQuickInspectDock() {
     </div>
     <div class="p-3.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
       <div class="bg-slate-50 border rounded-lg p-2"><div class="text-[10px] text-slate-500 font-bold">厳格判定 / 土地M3･M4</div><div class="font-mono font-black text-navy-900">${esc(vi.verdict)} / M3:${getMod(s,'m3')??'—'} M4:${getMod(s,'m4')??'—'}</div><div class="text-[10px] text-slate-500 truncate">${esc(vi.bandLbl)}</div></div>
-      <div class="${vi.isFail ? 'bg-rose-50 border-rose-300' : (vi.isPass ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200')} border rounded-lg p-2"><div class="text-[10px] font-bold">実績ベース余力(先約未反映)</div><div class="font-mono font-black">${esc(vi.marginText)}${vi.isPass && n1i.val != null ? ` / N-1残:${n1i.val}MW` : ''}</div><div class="text-[10px] opacity-80">${s.bankCount}B×${s.unitBankCapMW}MW (運用${s.opCapacity}MW / N-1:${s.n1FirmCapMW}MW)</div></div>
+      <div class="${vi.isFail ? 'bg-rose-50 border-rose-300' : (vi.isNoN1OnlyPass ? 'bg-sky-50 border-sky-300' : (vi.isPass ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'))} border rounded-lg p-2"><div class="text-[10px] font-bold">N-1残(基準2.1MVA) / 通常余力</div><div class="font-mono font-black">${vi.isPass && n1i.val != null && !vi.isNoN1OnlyPass ? `N-1残:${n1i.val}MW / ` : ''}${esc(vi.marginDisplay || vi.marginText)}</div><div class="text-[10px] opacity-80">${s.bankCount}B×${s.unitBankCapMW}MW (運用${s.opCapacity}MW / N-1:${s.n1FirmCapMW}MW・先約未反映)</div></div>
       <div class="bg-slate-50 border rounded-lg p-2"><div class="text-[10px] text-slate-500 font-bold">上位系統 残枠 / 負荷率</div><div class="font-mono font-black ${s.upstreamCongested ? 'text-rose-700' : 'text-navy-900'}">${s.upstreamRemainingSlots != null ? `残${s.upstreamRemainingSlots}枠` : '未計測'} / ${s.upstreamMaxUtilPct != null ? s.upstreamMaxUtilPct + '%' : '—'}</div><div class="text-[10px] text-slate-500 truncate">${esc(s.upstreamBottleneckName || '上流ホップ未計測')}</div></div>
       <div class="border rounded-lg p-2 ${hi.badgeCls}"><div class="text-[10px] font-bold">変電所ハザード (z=15)</div><div class="text-[12px] font-black truncate">${esc(hi.shortLabel)}</div><div class="text-[10px] truncate opacity-85">${hi.around1kmFloodPct != null ? `周囲1km洪水浸水: ${hi.around1kmFloodPct}%` : '要自治体図確認'}</div></div>
       <div class="border rounded-lg p-2 ${ui.badgeCls}"><div class="text-[10px] font-bold">都市計画4分類 (XKT001)</div><div class="text-[12px] font-black truncate">${ui.icon} ${esc(ui.label)}</div><div class="text-[10px] truncate opacity-85">${esc(ui.zoneName || '自治体都市計画図で最終確認')}</div></div>
@@ -1837,7 +1849,10 @@ function renderDiagnose() {
     (s.upstreamRaceWarning ? `<span class="px-2 py-0.5 rounded border bg-rose-100 text-rose-900 border-rose-500 font-extrabold">⚠ 上位枠枯渇レース危険（残${s.upstreamRemainingSlots}枠 / 兄弟${s.upperSiblingCount}件）</span>` : '');
   document.getElementById('diag-sub-name').textContent = `[${s.substationNo || '-'}] ${s.name}（${s.pref} ${s.municipality || ''} / ${s.voltageClass || '6.6kV'}）`;
   document.getElementById('diag-sub-meta').textContent = `${s.nearestCity || '-'} ｜ 大阪駅直線${tkm ?? '-'}km ｜ ${s.bankCount}B×${s.unitBankCapMW}MW (運用${s.opCapacity}MW / N-1実効${s.n1FirmCapMW}MW・過負荷係数なし) ｜ 発電空(参考):${s.genAvailable}MW`;
-  if (vi.isPass) {
+  if (vi.isNoN1OnlyPass) {
+    document.getElementById('diag-rank-box').className = 'px-4 py-2 rounded-2xl text-center shadow-md shrink-0 bg-sky-600 text-white';
+    document.getElementById('diag-rank-caption').textContent = '非N-1候補(系統N-1否認懸念)'; document.getElementById('diag-rank-letter').textContent = '非N-1'; document.getElementById('diag-bn-num').textContent = `${tBn ?? gBn ?? '—'}点`;
+  } else if (vi.isPass) {
     const rk = getRankFromBN(tBn ?? gBn ?? 70);
     document.getElementById('diag-rank-box').className = `px-4 py-2 rounded-2xl text-center shadow-md shrink-0 ${rankBadgeCls(rk)}`;
     document.getElementById('diag-rank-caption').textContent = 'PASS(参考)'; document.getElementById('diag-rank-letter').textContent = 'PASS'; document.getElementById('diag-bn-num').textContent = `${tBn ?? gBn ?? '—'}点`;
@@ -2002,9 +2017,12 @@ function renderTraceAndBreakdowns(s) {
 function buildInquiryText(s) {
   const vi = getVerdictInfo(s), ui = getUrbanInfo(s), zi = getZoningInfo(s), tkm = getTokyoDistKm(s);
   const peakLine = vi.isPass
-    ? `貴社公表8,760h実績・年間最大負荷${s.actualPeakForwardMW}MW（p99.9:${s.actualP999ForwardMW ?? '-'}MW / 実績ベース余力:${vi.marginText} ※申込済・先約案件未反映）`
+    ? `貴社公表8,760h実績・年間最大負荷${s.actualPeakForwardMW}MW（p99.9:${s.actualP999ForwardMW ?? '-'}MW / N-1残:${s.n1MarginMW ?? '-'}MW / 通常余力:${vi.marginDisplay || vi.marginText} ※申込済・先約案件未反映）`
     : `貴社公表8,760h上位系統実績ベース（配変運用容量${s.opCapacity}MW / 個別6.6kV実績未公開のため要確認）`;
-  return `件名：【事前相談】高圧受電設備（6.6kV・1,990kW／2MW未満）の系統連系余力確認（${s.name}）\n\n関西電力送配電株式会社 系統連系・配電計画 ご担当者様\n\nお世話になっております。${s.pref}・${s.name}（${s.municipality || s.nearestCity || '周辺'}／大阪駅直線約${tkm ?? '-'}km）にて高圧受電設備（6.6kV・契約電力1,990kW・24時間連続負荷）の設置を検討しており、下記ご確認をお願い申し上げます。\n\n【対象変電所サマリー（自社事前試算・v2.0）】\n・変電所：${s.pref} ${s.name}（${s.voltageClass} / ${s.bankCount}バンク×${s.unitBankCapMW}MW / 運用${s.opCapacity}MW / N-1実効${s.n1FirmCapMW}MW）\n・周辺都市計画参考：${ui.label}${ui.zoneName ? `（${ui.zoneName}）` : ''}／用途地域：${zi.name}\n・潮流状況：${peakLine}\n・上位系統：${getUpperDisp(s)}${s.upstreamRemainingSlots != null ? `（上流実績ベース残枠目安：約${s.upstreamRemainingSlots}件分）` : ''}\n\n【ご確認事項（必須4点）】\n1. ${s.name}および上位系統における需要側（順潮流）1,990kWの最新空き枠（申込済・先約BESS/DC案件を含む）と上位増強要否\n2. 変電所構内6.6kV引き出し口（空きCB・遮断器／出口管路）の空き状況、および専用フィーダー新設時の概算工事費負担金（架空/地中区分）・工期目安\n3. バンク間負荷偏りおよびN-1（変圧器1台停止・点検時・隣接変電所融通）における24時間連続供給可否\n4. 将来的な2,000kW超過リスクがある場合の特高（22kV/33kV）切替要否`;
+  const wzLine = s.welcomeZoneRef?.matched
+    ? `\n・関電公式ウェルカムゾーン参考：${s.welcomeZoneRef.zoneName}（約${s.welcomeZoneRef.distKm}km／公式6.6kV工期目安：${s.welcomeZoneRef.leadText66kV} ※希望供給開始時期の参考）`
+    : '';
+  return `件名：【事前相談】高圧受電設備（6.6kV・1,990kW／2MW未満）の系統連系余力確認（${s.name}）\n\n関西電力送配電株式会社 系統連系・配電計画 ご担当者様\n\nお世話になっております。${s.pref}・${s.name}（${s.municipality || s.nearestCity || '周辺'}／大阪駅直線約${tkm ?? '-'}km）にて高圧受電設備（6.6kV・契約電力1,990kW・24時間連続負荷）の設置を検討しており、下記ご確認をお願い申し上げます。\n\n【対象変電所サマリー（自社事前試算・v2.0）】\n・変電所：${s.pref} ${s.name}（${s.voltageClass} / ${s.bankCount}バンク×${s.unitBankCapMW}MW / 運用${s.opCapacity}MW / N-1実効${s.n1FirmCapMW}MW）\n・周辺都市計画参考：${ui.label}${ui.zoneName ? `（${ui.zoneName}）` : ''}／用途地域：${zi.name}\n・潮流状況：${peakLine}\n・上位系統：${getUpperDisp(s)}${s.upstreamRemainingSlots != null ? `（上流実績ベース残枠目安：約${s.upstreamRemainingSlots}件分）` : ''}${wzLine}\n\n【ご確認事項（必須4点）】\n1. ${s.name}および上位系統における需要側（順潮流）1,990kWの最新空き枠（申込済・先約BESS/DC案件を含む）と上位増強要否\n2. 変電所構内6.6kV引き出し口（空きCB・遮断器／出口管路）の空き状況、および専用フィーダー新設時の概算工事費負担金（架空/地中区分）・工期目安\n3. バンク間負荷偏りおよびN-1（変圧器1台停止・点検時・隣接変電所融通）における24時間連続供給可否\n4. 将来的な2,000kW超過リスクがある場合の特高（22kV/33kV）切替要否`;
 }
 
 async function copyTextSafe(txt, okMsg) {
@@ -2068,7 +2086,7 @@ function populateFeedbackSubSelect(forceSubId = null) {
 function updateFeedbackSnapshotPreview() {
   const s = substations.find(x => x.id === document.getElementById('fb-sub-select')?.value), box = document.getElementById('fb-snapshot-preview');
   if (!s) { box.textContent = '自動スナップショット：変電所を選択してください'; return; }
-  box.innerHTML = `<b>自動スナップショット：</b>${esc(s.pref)} ${esc(s.name)} (🗼東京${getTokyoDistKm(s) ?? '-'}km)<br>総合BN:<b>${s.infraEvaluated ? getTotalBN(s) : '未審査'}</b> / 系統BN:<b>${getGridBN(s)}</b> (M1:${getMod(s,'m1')??'-'}/M2:${getMod(s,'m2')??'-'}/M3:${getMod(s,'m3')??'-'}/M4:${getMod(s,'m4')??'-'})<br>厳格空き:${s.estForwardMarginMW}MW | ハザード:${esc(getHazardInfo(s).shortLabel)} | 都計:${esc(getUrbanInfo(s).label)}`;
+  box.innerHTML = `<b>自動スナップショット：</b>${esc(s.pref)} ${esc(s.name)} (🏯大阪${getTokyoDistKm(s) ?? '-'}km)<br>総合BN:<b>${s.infraEvaluated ? getTotalBN(s) : '未審査'}</b> / 系統BN:<b>${getGridBN(s)}</b> (M1:${getMod(s,'m1')??'-'}/M2:${getMod(s,'m2')??'-'}/M3:${getMod(s,'m3')??'-'}/M4:${getMod(s,'m4')??'-'})<br>N-1残:${s.n1MarginMW ?? '—'}MW / 通常余力:${s.estForwardMarginMW ?? '—'}MW | ハザード:${esc(getHazardInfo(s).shortLabel)} | 都計:${esc(getUrbanInfo(s).label)}`;
 }
 function openFeedbackForCurrent() {
   const s = getSelectedSubstation(); resetFeedbackForm();
@@ -2558,7 +2576,7 @@ function bindMapPenPointerEvents() {
     const ll = mapInstance.mouseEventToLatLng(ev);
     if (!ll) return;
     if (mapPenTool === 'memo') {
-      const txt = window.prompt('地図に貼るメモを入力（例：ここ進入路OK / 地権者A / AI見逃し土地）', '');
+      const txt = window.prompt('地図に貼るメモを入力（例：ここ進入路OK / 道路幅確認要 / AI見逃し土地）', '');
       if (txt && txt.trim()) {
         mapDrawItems.push({ type: 'memo', color: mapPenColor, lat: Number(ll.lat.toFixed(6)), lng: Number(ll.lng.toFixed(6)), text: txt.trim() });
         saveMapDrawings();

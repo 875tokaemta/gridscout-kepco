@@ -269,7 +269,38 @@ def run_production_json_assertions():
         )
 
 
+def run_zero_leak_and_provenance_tests():
+    print("\n[TEST 4/4] 公開サイト ゼロリーク検査 ＆ 手動座標根拠メタデータ検査...")
+    root = Path(__file__).resolve().parent.parent
+    forbidden_ui = [
+        "東京電力", "東電PG", "東電版", "中部電力", "中電", "名古屋駅", "東京駅", "🗼東京",
+        "TEPCO", "CHUBU", "Owner専用", "地権者", "交渉メモ", "TSE", "AIzaSy",
+    ]
+    for fn in ("index.html", "app.js"):
+        p = root / fn
+        assert p.exists(), f"公開ファイル欠損: {p}"
+        txt = p.read_text(encoding="utf-8")
+        for w in forbidden_ui:
+            assert w not in txt, f"ゼロリーク違反 ({fn} に '{w}' が混入)"
+    # 一次スクリーニング注記の存在確認
+    idx_txt = (root / "index.html").read_text(encoding="utf-8")
+    assert "一次スクリーニング" in idx_txt and "事前相談" in idx_txt, "一次スクリーニング注記がindex.htmlに欠落"
+    # 手動座標補正辞書の全件根拠・確認日・確認元メタデータ確認
+    ov_path = root / "data" / "substation_coord_overrides.json"
+    ov = json.loads(ov_path.read_text(encoding="utf-8"))
+    ov_entries = {k: v for k, v in ov.items() if not str(k).startswith(("_", "#"))}
+    assert len(ov_entries) >= 23, f"手動座標補正件数不足: {len(ov_entries)}"
+    for k, v in ov_entries.items():
+        assert isinstance(v, dict), f"座標根拠がdict形式でない: {k}"
+        for req_k in ("lat", "lng", "sourceType", "revGeoCheck", "verifiedBy", "verifiedAt", "note"):
+            assert v.get(req_k), f"手動座標 {k} に必須根拠フィールド {req_k} が欠落"
+        assert isinstance(v.get("humanVerified"), bool), f"手動座標 {k} に humanVerified(bool) が欠落"
+    print(f"  -> 公開ファイル ゼロリーク確認 PASS ✓ (index.html, app.js: 他エリア/機密語句 0件)")
+    print(f"  -> 手動座標根拠メタデータ確認 PASS ✓ ({len(ov_entries)}件すべて sourceType/revGeoCheck/verifiedAt/humanVerified 完備)")
+
+
 if __name__ == "__main__":
     run_mutation_unit_tests()
     run_production_json_assertions()
+    run_zero_leak_and_provenance_tests()
     print("\n=== ALL KEPCO v2.0 TESTS PASSED ===")
