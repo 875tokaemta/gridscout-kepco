@@ -206,11 +206,13 @@ function getVerdictInfo(s) {
     };
   }
   const unkShort = code === 'unk_spike_check' ? 'スパイク要確認'
+    : (code === 'unk_upstream_loop_check' ? 'ループ上位要確認'
+    : (code === 'unk_borderline_tight' ? 'ぎりぎり帯'
     : (code === 'unk_downtown_core' ? '大阪都心'
     : (code === 'unk_circuit_incomplete' ? '回線不完全'
     : (code === 'unk_alternating_switch' ? '系統切替検知'
     : (code === 'unk_standby_zero' || code === 'unk_standby_zero_stuck' || code === 'unk_standby_low_lf' ? '予備線/0MW疑'
-    : (code === 'unk_dual_end_diverge' ? '両端乖離' : '未計測')))));
+    : (code === 'unk_dual_end_diverge' ? '両端乖離' : '未計測')))))));
   return {
     verdict: 'UNKNOWN', tier, code, label, isPass: false, isUnk2: false, isUnk3: true, isFail: false,
     shortBadge: `⚪UNKNOWN(${unkShort})`,
@@ -584,6 +586,8 @@ function applyPreset(mode) {
   if (blEl) blEl.checked = false; // 赤エリアは初期OFF（バッジ警告）
   const bdEl = document.getElementById('q-exclude-bess-delay');
   if (bdEl) bdEl.checked = (mode !== 'all'); // 緑エリアは初期ON（1クリック解除可）
+  const wzEl = document.getElementById('q-wz-only');
+  if (wzEl) wzEl.checked = false;
   const vp = document.getElementById('q-verdict-pass');
   const vu2 = document.getElementById('q-verdict-unk2');
   const vu3 = document.getElementById('q-verdict-unk3');
@@ -635,6 +639,7 @@ function getQuery() {
     excludeBessDelay: bdEl ? Boolean(bdEl.checked) : true,
     reverseGem: Boolean(document.getElementById('q-reverse-gem')?.checked),
     sleepingOnly: Boolean(document.getElementById('q-sleeping-only')?.checked),
+    wzOnly: Boolean(document.getElementById('q-wz-only')?.checked),
     urbanPlan: document.getElementById('q-urbanplan')?.value || 'all',
     zoning: document.getElementById('q-zoning')?.value || 'all',
     m2Status: document.getElementById('q-m2status')?.value || 'all',
@@ -671,6 +676,7 @@ function passesFilters(s, q) {
   }
   if (q.reverseGem && !(vi.isPass && Number(s.genAvailable ?? 999) <= 3.0 && Number(vi.marginVal ?? 0) >= 10.0)) return false;
   if (q.sleepingOnly && !(s.infraMetrics && s.infraMetrics.sleepingCapacitySignal)) return false;
+  if (q.wzOnly && !(s.welcomeZoneRef && s.welcomeZoneRef.matched)) return false;
   const uCat = s.urbanPlan?.category || null;
   if (q.urbanPlan === 'exclude_control' && uCat === 'control_area') return false;
   if (q.urbanPlan === 'non_line' && uCat !== 'non_line') return false;
@@ -1708,6 +1714,7 @@ function renderRankingList() {
         ${vi.isPass
           ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200 font-mono font-bold">実績ベース余力(先約未反映):${vi.marginText}${n1i.val != null ? ` / N-1残:${n1i.val}MW` : ''} / 最大:${it.actualPeakForwardMW ?? '-'}MW</span>`
           : `<span class="px-1.5 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-300 font-mono font-bold">実績ベース余力:${esc(vi.marginText)}${upSlotsTxt ? ` / ${esc(upSlotsTxt)}` : ''}</span>`}
+        ${it.welcomeZoneRef?.matched ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-500 font-extrabold" title="関電公式ウェルカムゾーン(6.6kV)クロス照合・参考表示: ${esc(it.welcomeZoneRef.address || '')}">🌟関電WZ:${esc(it.welcomeZoneRef.zoneName)}(${it.welcomeZoneRef.distKm}km/6.6kV:${esc(it.welcomeZoneRef.leadText66kV)})</span>` : ''}
         ${it.genOffsetWarning ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-400 font-bold" title="配下に発電設備があり昼間需要が相殺されている可能性">⚠発電相殺注意${it.actualNightMax19to23MW != null ? `(夜${it.actualNightMax19to23MW}MW)` : ''}</span>` : ''}
         ${it.isDowntownUnderground ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-950 border border-purple-400 font-bold" title="都心部地中配電エリア：無償こう長目安150m（超過目安26,840円/m・2026年12月託送約款確認・要最新確認）">🏙都心･地中配電(目安150m)</span>` : ''}
         ${it.upstreamRaceWarning ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-400 font-bold">⚠上位枠枯渇レース(残${it.upstreamRemainingSlots}枠/兄弟${sib})</span>` : (sib >= 5 ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 font-bold">上位兄弟${sib}件${upSlotsTxt ? '･' + upSlotsTxt : ''}</span>` : '')}
@@ -1770,6 +1777,7 @@ function renderQuickInspectDock() {
         ${vi.isPass && gBn != null ? `<span class="px-2 py-0.5 rounded bg-blue-700 text-white font-bold text-xs">参考系統 ${gBn}点</span>` : ''}
         <span class="px-2 py-0.5 rounded font-mono font-extrabold text-xs border ${getTokyoDistBadgeCls(tkm)}">🏯大阪${tkm ?? '-'}km</span>
         <span class="px-2 py-0.5 rounded font-extrabold text-xs border ${bz.badgeCls}">${esc(bz.shortLabel)}</span>
+        ${s.welcomeZoneRef?.matched ? `<a href="${esc(s.welcomeZoneRef.detailUrl)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded font-extrabold text-xs border bg-amber-400 text-navy-900 border-amber-500 hover:bg-amber-300">🌟関電WZ:${esc(s.welcomeZoneRef.zoneName)} (${s.welcomeZoneRef.distKm}km / 6.6kV:${esc(s.welcomeZoneRef.leadText66kV)}) ↗</a>` : ''}
         <span class="px-2 py-0.5 rounded font-extrabold text-xs border ${hi.badgeCls}">${esc(hi.shortLabel)}</span>
         <span class="px-2 py-0.5 rounded font-extrabold text-xs border ${ui.badgeCls}">${ui.icon} ${esc(ui.label)}</span>
         ${zi.hasData ? `<span class="px-2 py-0.5 rounded font-extrabold text-xs border ${zi.badgeCls}">${zi.icon} ${esc(zi.name)}</span>` : ''}
@@ -1819,6 +1827,7 @@ function renderDiagnose() {
     `<span class="px-2 py-0.5 rounded border font-extrabold ${vi.badgeCls}">${esc(vi.fullBadge)}</span>` +
     `<span class="px-2 py-0.5 rounded border font-mono font-extrabold ${getTokyoDistBadgeCls(tkm)}">🏯 大阪駅 ${tkm ?? '-'}km</span>` +
     `<span class="px-2 py-0.5 rounded border font-extrabold ${bz.badgeCls}">${esc(bz.label)}</span>` +
+    (s.welcomeZoneRef?.matched ? `<a href="${esc(s.welcomeZoneRef.detailUrl)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded border bg-amber-100 text-amber-950 border-amber-500 font-extrabold hover:bg-amber-200">🌟 関電公式WZ一致: ${esc(s.welcomeZoneRef.zoneName)}（${s.welcomeZoneRef.distKm}km / 6.6kV工期:${esc(s.welcomeZoneRef.leadText66kV)}）↗</a>` : '') +
     `<span class="px-2 py-0.5 rounded border font-extrabold ${hi.badgeCls}">${esc(hi.shortLabel)}</span>` +
     `<span class="px-2 py-0.5 rounded border font-extrabold ${ui.badgeCls}">${ui.icon} ${esc(ui.label)}</span>` +
     (zi.hasData ? `<span class="px-2 py-0.5 rounded border font-extrabold ${zi.badgeCls}">${zi.icon} ${esc(zi.name)}</span>` : '') +
@@ -2190,10 +2199,11 @@ function exportFeedbackCSV() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + [hd.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' })); a.download = `gridscout_feedback_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
 }
 function exportFilteredCSV() {
-  const hd = ['順位','厳格判定(v2.0)','判定理由','N-1非必須判定','余力段階','大阪駅距離km','関電増強マップ','直下ハザード','直下ハザード詳細','周囲1km浸水率%','都市計画区分','都市計画区域名','用途地域','周辺1.6km工業系','参考総合BN(PASSのみ)','参考系統BN(PASSのみ)','立地審査済','M1','M2','M3通信道路','M4工業平地','座標確度','府県','変電所No','変電所名','市区町村','バンク','単機MW','運用MW','N-1実効MW','年間最大負荷MW','p99.9負荷MW','夜間19-23時最大MW','実績ベース余力MW(先約未反映)','N-1残MW','発電相殺注意','都心部地中注意','上位負荷率%','上位残枠数','上位兄弟数','上位設備','緯度','経度'];
+  const hd = ['順位','厳格判定(v2.0)','判定理由','N-1非必須判定','余力段階','大阪駅距離km','関電増強マップ','関電ウェルカムゾーン6.6kV(5km圏)','直下ハザード','直下ハザード詳細','周囲1km浸水率%','都市計画区分','都市計画区域名','用途地域','周辺1.6km工業系','参考総合BN(PASSのみ)','参考系統BN(PASSのみ)','立地審査済','M1','M2','M3通信道路','M4工業平地','座標確度','府県','変電所No','変電所名','市区町村','バンク','単機MW','運用MW','N-1実効MW','年間最大負荷MW','p99.9負荷MW','夜間19-23時最大MW','実績ベース余力MW(先約未反映)','N-1残MW','発電相殺注意','都心部地中注意','上位負荷率%','上位残枠数','上位兄弟数','上位設備','緯度','経度'];
   const rows = lastResults.map((s, i) => {
     const vi = getVerdictInfo(s), im = s.infraMetrics || {}, ui = getUrbanInfo(s), zi = getZoningInfo(s), hi = getHazardInfo(s), bz = getKepcoBessInfo(s);
-    return [i + 1, vi.verdict, vi.label, s.verdictNoN1 || '', vi.bandLbl, getTokyoDistKm(s) ?? '', bz.shortLabel, hi.directHazard ? 'NG' : (hi.hasData ? '安全' : ''), hi.directReasons.join('･'), hi.around1kmFloodPct ?? '', ui.hasData ? ui.label : '', ui.zoneName, zi.hasData ? zi.name : '', zi.nearbyIndustrialNames.join('･'), getTotalBN(s) ?? '', getGridBN(s) ?? '', s.infraEvaluated ? 'YES' : 'NO', getMod(s,'m1') ?? '', getMod(s,'m2') ?? '', getMod(s,'m3') ?? '', getMod(s,'m4') ?? '', s.coordAccuracy || '', s.pref, s.substationNo || '', s.name, s.municipality || s.nearestCity || '', s.bankCount, s.unitBankCapMW, s.opCapacity, s.n1FirmCapMW, s.actualPeakForwardMW ?? '', s.actualP999ForwardMW ?? '', s.actualNightMax19to23MW ?? '', vi.marginVal ?? '', s.n1MarginMW ?? '', s.genOffsetWarning ? 'YES' : '', s.isDowntownUnderground ? 'YES' : '', s.upstreamMaxUtilPct ?? '', s.upstreamRemainingSlots ?? '', s.upperSiblingCount ?? 1, getUpperDisp(s), s.lat, s.lng].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+    const wzTxt = s.welcomeZoneRef?.matched ? `${s.welcomeZoneRef.zoneName}(${s.welcomeZoneRef.distKm}km/6.6kV:${s.welcomeZoneRef.leadText66kV})` : '';
+    return [i + 1, vi.verdict, vi.label, s.verdictNoN1 || '', vi.bandLbl, getTokyoDistKm(s) ?? '', bz.shortLabel, wzTxt, hi.directHazard ? 'NG' : (hi.hasData ? '安全' : ''), hi.directReasons.join('･'), hi.around1kmFloodPct ?? '', ui.hasData ? ui.label : '', ui.zoneName, zi.hasData ? zi.name : '', zi.nearbyIndustrialNames.join('･'), getTotalBN(s) ?? '', getGridBN(s) ?? '', s.infraEvaluated ? 'YES' : 'NO', getMod(s,'m1') ?? '', getMod(s,'m2') ?? '', getMod(s,'m3') ?? '', getMod(s,'m4') ?? '', s.coordAccuracy || '', s.pref, s.substationNo || '', s.name, s.municipality || s.nearestCity || '', s.bankCount, s.unitBankCapMW, s.opCapacity, s.n1FirmCapMW, s.actualPeakForwardMW ?? '', s.actualP999ForwardMW ?? '', s.actualNightMax19to23MW ?? '', vi.marginVal ?? '', s.n1MarginMW ?? '', s.genOffsetWarning ? 'YES' : '', s.isDowntownUnderground ? 'YES' : '', s.upstreamMaxUtilPct ?? '', s.upstreamRemainingSlots ?? '', s.upperSiblingCount ?? 1, getUpperDisp(s), s.lat, s.lng].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
   });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + [hd.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' })); a.download = `kepco_v2_strict_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
 }

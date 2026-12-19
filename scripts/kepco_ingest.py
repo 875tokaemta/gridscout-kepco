@@ -1660,12 +1660,85 @@ def evaluate_dist_flow_strict(rec: dict, tp: dict, line_actual_by_no: dict, tr_a
     }
 
 
-def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_actual: dict) -> dict:
+def _has_alternate_upstream_route(
+    start_sno: str,
+    start_v1: str,
+    blocked_line_no: str,
+    blocked_tr_no: str,
+    local_lines: list,
+    upper_by_no: dict,
+) -> bool:
+    """
+    Claude v2.0.2 #3: blocked_line_no（または blocked_tr_no）を除外した同電圧無向グラフで、
+    start_sno から別の上位変圧器（v2_kv == start_v1）へ到達できる迂回ルート（ループ系統）が存在するか判定。
+    True = ループ系統（別ルートあり） / False = 1本道（必須ボトルネック）
+    """
+    adj = defaultdict(set)
+    for ln in local_lines:
+        if ln.get("volt_kv") != start_v1:
+            continue
+        if blocked_line_no and ln.get("line_no") == blocked_line_no:
+            continue
+        s_id, d_id = ln.get("src_id") or "", ln.get("dst_id") or ""
+        if s_id and d_id:
+            adj[s_id].add(d_id)
+            adj[d_id].add(s_id)
+            # 支線元(src_idが別送電線No)の場合、分岐元送電線の両端へ接続
+    # 分岐元送電線経由のエッジも無向接続として補完
+    lmap = {ln["line_no"]: ln for ln in local_lines if ln.get("volt_kv") == start_v1}
+    for ln in local_lines:
+        if ln.get("volt_kv") != start_v1 or (blocked_line_no and ln.get("line_no") == blocked_line_no):
+            continue
+        s_id, d_id = ln.get("src_id") or "", ln.get("dst_id") or ""
+        if s_id in lmap and (not blocked_line_no or s_id != blocked_line_no) and d_id:
+            pln = lmap[s_id]
+            for ep in (pln.get("src_id"), pln.get("dst_id")):
+                if ep:
+                    adj[ep].add(d_id)
+                    adj[d_id].add(ep)
+
+    source_nodes = {
+        sno for sno, ulist in upper_by_no.items()
+        if sno != blocked_tr_no and any(u.get("v2_kv") == start_v1 for u in ulist)
+    }
+    if not source_nodes:
+        return False
+
+    vis = {start_sno}
+    if blocked_tr_no:
+        vis.add(blocked_tr_no)
+    q = deque([start_sno])
+    while q:
+        u = q.popleft()
+        if u in source_nodes and u != start_sno:
+            return True
+        if u in source_nodes and u == start_sno and u != blocked_tr_no:
+            return True
+        for nxt in adj.get(u, ()):
+            if nxt not in vis:
+                vis.add(nxt)
+                q.append(nxt)
+    return False
+
+
+def evaluate_upstream_chain(
+    rec: dict,
+    tp: dict,
+    line_actual_by_no: dict,
+    tr_actual: dict,
+    local_lines: list = None,
+    upper_by_no: dict = None,
+) -> dict:
     """
     全上流ホップ（77kV送電線・77/22,33kV変圧器・154/77,275/77kV変圧器・154kV線）の
-    実績逼迫度・77kV送電線N-1・残り+2.1MVA枠数を統一式で判定する。
+    実績逼迫度・77kV送電線N-1・残り+2.1MVA枠数・ループ迂回有無・ぎりぎり帯を統一式で判定する。
     ※ 154kv_less_line.csv の運用容量は2回線以上で既にN-1(1回線定格)のため二重割りしない。
+    ※ N-1非必須モードでは2回線送電線の定格(rated)で再評価する（Claude #2）。
     """
+    sno = rec["sub_no"]
+    v1 = rec["v1_kv"]
+    llist = local_lines or []
+    umap = upper_by_no or {}
     hops = []
     # 1) 経路上の送電線すべて（供給線含む）
     seen_l = set()
@@ -1674,6 +1747,7 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
             continue
         seen_l.add(ln["line_no"])
         op = float(ln.get("op_cap") or 0.0)
+        rated = float(ln.get("rated") or op)
         if op <= 0:
             continue
         lm = resolve_line_total_magnitude(ln, line_actual_by_no)
@@ -1685,29 +1759,40 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
             continue
         util = round((pk / op) * 100.0, 1)
         rem = round(op - pk, 2)
-        # 送電線N-1（154kv_less_line.csv の op_cap は2回線以上で既にN-1定格のため二重割りしない）
-        # 真の逼迫: N-1運用容量を直接超過(pk+2.1 > op)、または負荷率>=92%かつ残余<5MW
-        congested = (pk + DC_LOAD_MVA > op) or (util >= 92.0 and rem < 5.0)
+        deficit = round((pk + DC_LOAD_MVA) - op, 2)
+        # ぎりぎり帯（Claude #1）: 現状はop未満（rem>0）だが+2.1MVA足すと1.0MW未満だけ不足する境界
+        is_borderline = (rem > 0.0) and (0.0 < deficit < 1.0)
+        # 真の逼迫（N-1必須）: 既に満杯(rem<=0)、または不足>=1.0MW、または負荷率>=92%かつ残余<5MW
+        congested_raw = (pk + DC_LOAD_MVA > op) or (util >= 92.0 and rem < 5.0)
+        congested_hard = congested_raw and not is_borderline
+        # N-1非必須モード（Claude #2）: 2回線以上は2回線合計定格(rated)で評価
+        cap_non1 = rated if (int(ln.get("circuits") or 1) >= 2 and rated > op) else op
+        congested_non1 = (pk + DC_LOAD_MVA > cap_non1)
         line_n1_ok = (pk + DC_LOAD_MVA <= op * 0.95)
+        is_loop = False
+        if congested_hard and llist and umap and not ln.get("is_trunk"):
+            is_loop = _has_alternate_upstream_route(sno, v1, ln["line_no"], "", llist, umap)
         hops.append({
             "type": "line",
             "id": ln["line_no"],
             "name": f"{ln['line_name']}({ln['line_no']} {ln['volt_kv']}kV {ln['circuits']}回線)",
             "peakMW": round(pk, 2),
             "opCapMW": round(op, 1),
+            "ratedCapMW": round(rated, 1),
             "utilPct": util,
             "remMW": rem,
             "n1FirmMW": round(op, 1),
             "n1RemMW": rem,
-            "congested": congested,
+            "congested": congested_hard,
+            "congestedBorderline": is_borderline,
+            "congestedLoop": is_loop,
+            "congestedNoN1": congested_non1,
             "lineN1Ok": line_n1_ok,
+            "lineOverOpCap": pk > op,
             "isSupplyLine": ln["line_no"] in {x["line_no"] for x in (tp.get("all_in_lines") or [])},
         })
 
     # 2) 上流変圧器すべて（77/22, 77/33, 154/77, 275/77）
-    # ※ 154kv_more_trans.csv および 77/22・77/33 の「運用容量値(op_cap)」は既に関電公式のN-1/系統運用上限。
-    #    427MW〜712MW級の大型275/77kV変圧器で残余35〜55MWあるのに85%で一律NGにしないよう、
-    #    真の逼迫は「pk + 2.1 > op_cap（100%超過）」または「負荷率>=90%かつ残余<5MW」で判定する。
     seen_t = set()
     for tr in (tp.get("upstream_trs") or []):
         tk = (tr["sub_no"], tr["v1_kv"], tr["v2_kv"])
@@ -1717,6 +1802,7 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
         if parse_num(tr.get("v1_kv"), 0) >= 500:
             continue
         op = float(tr.get("op_cap") or 0.0)
+        rated = float(tr.get("rated") or op)
         bank = int(tr.get("bank") or 1)
         if op <= 0:
             continue
@@ -1726,19 +1812,32 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
         pk = float(tst["peakForwardMW"] or 0.0)
         util = round((pk / op) * 100.0, 1)
         rem = round(op - pk, 2)
-        congested = (pk + DC_LOAD_MVA > op) or (util >= 90.0 and rem < 5.0)
+        deficit = round((pk + DC_LOAD_MVA) - op, 2)
+        is_borderline = (rem > 0.0) and (0.0 < deficit < 1.0)
+        congested_raw = (pk + DC_LOAD_MVA > op) or (util >= 90.0 and rem < 5.0)
+        congested_hard = congested_raw and not is_borderline
+        cap_non1 = rated if rated > op else op
+        congested_non1 = (pk + DC_LOAD_MVA > cap_non1)
+        is_loop = False
+        if congested_hard and llist and umap and tr.get("v2_kv") == v1:
+            is_loop = _has_alternate_upstream_route(sno, v1, "", tr["sub_no"], llist, umap)
         hops.append({
             "type": "transformer",
             "id": tr["sub_no"],
             "name": f"{tr['raw_name']}({tr['sub_no']} {tr['volt']} {bank}B)",
             "peakMW": round(pk, 2),
             "opCapMW": round(op, 1),
+            "ratedCapMW": round(rated, 1),
             "utilPct": util,
             "remMW": rem,
             "n1FirmMW": round(op, 1),
             "n1RemMW": rem,
-            "congested": congested,
+            "congested": congested_hard,
+            "congestedBorderline": is_borderline,
+            "congestedLoop": is_loop,
+            "congestedNoN1": congested_non1,
             "lineN1Ok": True,
+            "lineOverOpCap": False,
             "isSupplyLine": False,
         })
 
@@ -1747,6 +1846,11 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
             "hops": [],
             "measuredCount": 0,
             "congested": False,
+            "congestedRadial": False,
+            "congestedLoopOnly": False,
+            "congestedBorderlineOnly": False,
+            "congestedNoN1": False,
+            "anyLineOverOpCap": False,
             "supplyLineN1Failed": False,
             "supplyLineN1Ok": None,
             "hasHeadroom": False,
@@ -1757,22 +1861,36 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
             "congestedReason": "",
         }
 
-    worst_rem_hop = min(hops, key=lambda h: min(h["remMW"], h["n1RemMW"] if h["type"] == "transformer" and h["n1FirmMW"] > 0 else h["remMW"]))
+    worst_rem_hop = min(hops, key=lambda h: h["remMW"])
     worst_util_hop = max(hops, key=lambda h: h["utilPct"])
-    eff_min_rem = min(
-        min(h["remMW"], h["n1RemMW"] if (h["type"] == "transformer" and h["n1FirmMW"] > 0) else h["remMW"])
-        for h in hops
-    )
-    congested_hops = [h for h in hops if h["congested"]]
+    eff_min_rem = min(h["remMW"] for h in hops)
+    radial_congested_hops = [h for h in hops if h["congested"] and not h["congestedLoop"]]
+    loop_congested_hops = [h for h in hops if h["congested"] and h["congestedLoop"]]
+    borderline_hops = [h for h in hops if h["congestedBorderline"]]
+    non1_congested_hops = [h for h in hops if h["congestedNoN1"] and not h["congestedLoop"]]
+    any_line_over = any(h["lineOverOpCap"] for h in hops)
     supply_lines = [h for h in hops if h["isSupplyLine"]]
     supply_line_n1_failed = any(not h["lineN1Ok"] for h in supply_lines)
     supply_line_n1_ok = (not supply_line_n1_failed) if supply_lines else None
-    has_headroom = (not congested_hops) and (worst_util_hop["utilPct"] < 70.0) and (eff_min_rem >= 5.0)
+    has_headroom = (
+        (not radial_congested_hops)
+        and (not loop_congested_hops)
+        and (not borderline_hops)
+        and (not any_line_over)
+        and (worst_util_hop["utilPct"] < 70.0)
+        and (eff_min_rem >= 5.0)
+    )
+    first_c = (radial_congested_hops or loop_congested_hops or borderline_hops or [None])[0]
 
     return {
         "hops": hops,
         "measuredCount": len(hops),
-        "congested": bool(congested_hops),
+        "congested": bool(radial_congested_hops),
+        "congestedRadial": bool(radial_congested_hops),
+        "congestedLoopOnly": (not radial_congested_hops) and bool(loop_congested_hops),
+        "congestedBorderlineOnly": (not radial_congested_hops) and (not loop_congested_hops) and bool(borderline_hops),
+        "congestedNoN1": bool(non1_congested_hops),
+        "anyLineOverOpCap": any_line_over,
         "supplyLineN1Failed": supply_line_n1_failed,
         "supplyLineN1Ok": supply_line_n1_ok,
         "hasHeadroom": has_headroom,
@@ -1780,7 +1898,7 @@ def evaluate_upstream_chain(rec: dict, tp: dict, line_actual_by_no: dict, tr_act
         "minRemMW": round(eff_min_rem, 2),
         "remainingSlots": max(0, int(eff_min_rem // DC_LOAD_MVA)),
         "bottleneckName": worst_rem_hop["name"],
-        "congestedReason": f"{congested_hops[0]['name']} 負荷{congested_hops[0]['utilPct']}%/残{congested_hops[0]['remMW']}MW" if congested_hops else "",
+        "congestedReason": f"{first_c['name']} 負荷{first_c['utilPct']}%/残{first_c['remMW']}MW" if first_c else "",
     }
 
 

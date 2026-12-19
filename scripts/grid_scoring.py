@@ -160,18 +160,45 @@ def evaluate_kepco_verdict(
                 "label": f"N-1実効容量不足({n1_firm_cap}MW<2.1MVA)",
                 "m2Confidence": "fail_physical",
             }
-        if upstream.get("congested"):
-            return {
-                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_upstream_congested",
-                "label": f"上位系統逼迫({upstream.get('congestedReason')})",
-                "m2Confidence": "fail_upstream",
-            }
-        if require_n1 and upstream.get("supplyLineN1Failed"):
-            return {
-                "verdict": "FAIL", "tier": "fail_hard", "code": "fail_line_n1_exceed",
-                "label": f"77kV供給送電線N-1不足({upstream.get('bottleneckName')})",
-                "m2Confidence": "fail_upstream",
-            }
+        if require_n1:
+            if upstream.get("congested"):
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_upstream_congested",
+                    "label": f"上位系統逼迫・1本道({upstream.get('congestedReason')})",
+                    "m2Confidence": "fail_upstream",
+                }
+            if upstream.get("congestedLoopOnly"):
+                return {
+                    "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_upstream_loop_check",
+                    "label": f"上位逼迫・ループ系統要確認(別ルートあり: {upstream.get('congestedReason')})",
+                    "m2Confidence": "unknown_unverified",
+                }
+            if upstream.get("congestedBorderlineOnly"):
+                return {
+                    "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_borderline_tight",
+                    "label": f"ぎりぎり帯・上位残余僅少({upstream.get('congestedReason')}・要事前相談)",
+                    "m2Confidence": "unknown_unverified",
+                }
+            if upstream.get("supplyLineN1Failed"):
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_line_n1_exceed",
+                    "label": f"77kV供給送電線N-1不足({upstream.get('bottleneckName')})",
+                    "m2Confidence": "fail_upstream",
+                }
+        else:
+            # Claude #2: N-1非必須モードでは2回線合計定格(rated)基準の逼迫のみFAIL
+            if upstream.get("congestedNoN1"):
+                return {
+                    "verdict": "FAIL", "tier": "fail_hard", "code": "fail_upstream_congested",
+                    "label": f"上位系統定格超過・1本道({upstream.get('congestedReason')})",
+                    "m2Confidence": "fail_upstream",
+                }
+            if upstream.get("congestedLoopOnly"):
+                return {
+                    "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_upstream_loop_check",
+                    "label": f"上位高負荷・ループ系統要確認({upstream.get('congestedReason')})",
+                    "m2Confidence": "unknown_unverified",
+                }
         if manual_overlay and manual_overlay.get("welcomeZoneStatus") == "tight":
             return {
                 "verdict": "FAIL", "tier": "fail_hard", "code": "fail_manual_tight",
@@ -232,25 +259,53 @@ def evaluate_kepco_verdict(
                         "m2Confidence": "unknown_unverified",
                     }
 
+            # Claude #1: 境界「ぎりぎり帯」（現状は容量未満だが+2.1MVAで1.0MW未満だけ不足 → FAILにせずUNKNOWN要相談）
+            sub_cap_deficit = (eff_peak + DC_LOAD_MVA) - op_cap
+            sub_n1_deficit = ((eff_peak + DC_LOAD_MVA) - n1_firm_cap) if require_n1 else -999.0
             if normal_hard_exceed:
+                if eff_peak < op_cap and 0.0 < sub_cap_deficit < 1.0:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_borderline_tight",
+                        "label": f"ぎりぎり帯・変電所容量境界(最大{eff_peak:.1f}+2.1 vs {op_cap}MW・不足{sub_cap_deficit:.1f}MW)",
+                        "m2Confidence": "unknown_unverified",
+                    }
                 return {
                     "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_capacity_exceed",
-                    "label": f"変電所容量超過(最大{eff_peak:.1f}+2.1>{op_cap}MW)",
+                    "label": f"変電所容量超過(最大{eff_peak:.1f}+2.1>{op_cap}MW ※途中特高需要家混在の可能性あり)",
                     "m2Confidence": "fail_capacity",
                 }
             if n1_hard_exceed:
+                if eff_peak < n1_firm_cap and 0.0 < sub_n1_deficit < 1.0:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_borderline_tight",
+                        "label": f"ぎりぎり帯・N-1境界(最大{eff_peak:.1f}+2.1 vs N-1:{n1_firm_cap}MW・不足{sub_n1_deficit:.1f}MW)",
+                        "m2Confidence": "unknown_unverified",
+                    }
                 return {
                     "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_n1_insufficient",
-                    "label": f"変電所N-1余力不足(最大{eff_peak:.1f}+2.1>{n1_firm_cap}MW)",
+                    "label": f"変電所N-1余力不足(最大{eff_peak:.1f}+2.1>{n1_firm_cap}MW ※途中特高混在/異容量B要確認)",
                     "m2Confidence": "fail_capacity",
                 }
             if not normal_ok:
+                # 85%〜100%の間で1.0MW未満の境界はぎりぎり帯UNKNOWN
+                if (eff_peak + DC_LOAD_MVA) - (op_cap * 0.85) < 1.0:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_borderline_tight",
+                        "label": f"ぎりぎり帯・運用85%境界(最大{eff_peak:.1f}/{op_cap}MW・要事前相談)",
+                        "m2Confidence": "unknown_unverified",
+                    }
                 return {
                     "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_high_util",
-                    "label": f"変電所高負荷(最大+2.1が運用85%超: {eff_peak:.1f}/{op_cap}MW)",
+                    "label": f"変電所高負荷(最大+2.1が運用85%超: {eff_peak:.1f}/{op_cap}MW ※途中特高混在の可能性あり)",
                     "m2Confidence": "fail_capacity",
                 }
             if not n1_ok:
+                if (eff_peak + DC_LOAD_MVA) - (n1_firm_cap * 0.90) < 1.0:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified", "code": "unk_borderline_tight",
+                        "label": f"ぎりぎり帯・N-1 90%境界(最大{eff_peak:.1f}/{n1_firm_cap}MW・要事前相談)",
+                        "m2Confidence": "unknown_unverified",
+                    }
                 return {
                     "verdict": "FAIL", "tier": "fail_hard", "code": "fail_sub_n1_tight",
                     "label": f"変電所N-1余裕狭小(最大+2.1がN-1の90%超: {eff_peak:.1f}/{n1_firm_cap}MW)",

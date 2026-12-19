@@ -225,6 +225,10 @@
                   <input id="q-sleeping-only" type="checkbox" onchange="executeSearch(false)" class="accent-purple-600" />
                   <span>💤眠れる容量のみ</span>
                 </label>
+                <label class="inline-flex items-center gap-1 cursor-pointer select-none bg-amber-50 px-2 py-1 rounded border border-amber-400 font-bold text-amber-950 text-[11px]" title="関西電力送配電の公式ウェルカムゾーンマップ(6.6kV対象・公式JSON同期)から5km圏内の変電所のみを表示（参考クロス照合・スコア非関与）">
+                  <input id="q-wz-only" type="checkbox" onchange="executeSearch(false)" class="accent-amber-600" />
+                  <span>🌟関電ウェルカムゾーン5km圏のみ</span>
+                </label>
               </div>
               <div class="grid grid-cols-2 gap-1.5">
                 <div>
@@ -545,7 +549,7 @@
                 <li><b>申込済・先約案件（BESS/DC等）の有無：</b>表示の余力は過去1年の実績ベースであり、現在申込中・工事中の需要枠は含みません。</li>
                 <li><b>変電所6.6kV出口（空きCB・遮断器／地中管路）：</b>バンクに余力があっても、6.6kV配電盤や出口管路が満杯だと増設・長期工期になります。</li>
                 <li><b>既設配電線許容電流（2MW≒175A）＆専用線工事費：</b>原則専用フィーダー新設。無償こう長の目安は<b>架空1,000m（超過目安3,410円/m）・地中150m（超過目安26,840円/m）</b>（※関西電力送配電 託送供給等約款 2026年12月確認・最新規定と個別算定は事前相談で要確認）。</li>
-                <li><b>バンク間負荷偏り＆隣接変電所融通・契約閾値：</b>6.6kV側で隣接変電所故障時の融通枠やバンク偏り、および2,000kW超過時の特高（22/33kV）扱いを確認してください。</li>
+                <li><b>バンク間負荷偏り・異容量バンク・隣接融通・契約閾値：</b>公開CSVにはバンク別の個別容量がないためN-1実効は均等割試算です。異容量バンク構成・6.6kV隣接融通枠・2,000kW超過時の特高（22/33kV）扱いを確認してください。</li>
               </ul>
             </div>
 

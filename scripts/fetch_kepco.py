@@ -19,6 +19,8 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
+import requests
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from area_config import (
@@ -27,10 +29,15 @@ from area_config import (
     BRANCH_PREFIX_TO_PREFS,
     JST,
     KEPCO_DISCLOSURE_URL,
+    KEPCO_WELCOME_ZONE_JSON_URL,
+    KEPCO_WELCOME_ZONE_PDF_URL,
+    KEPCO_WELCOME_ZONE_URL,
     LATEST_CSV,
     LATEST_JSON,
     OUT_DIR,
     PREF_META,
+    USER_AGENT_PREFIX,
+    WELCOME_ZONES_FILE,
 )
 from geo_coords import (
     HAS_OSMIUM,
@@ -85,8 +92,8 @@ except Exception:
     enrich_hazard = None
     HAS_HAZARD_CHECK = False
 
-SCHEMA_VERSION = "2.1-kepco-v2"
-MODEL_VERSION = "v2.0_kepco_strict_fcfs"
+SCHEMA_VERSION = "2.2-kepco-v2"
+MODEL_VERSION = "v2.0.2_kepco_strict_fcfs"
 
 OSAKA_CORE_WARDS = ("大阪市北区", "大阪市中央区", "大阪市西区", "大阪市浪速区", "大阪市福島区", "大阪市天王寺区")
 UNDERGROUND_URBAN_WARDS = OSAKA_CORE_WARDS + (
@@ -147,6 +154,129 @@ def resolve_coord_for_row(rec: dict, osm_coords: dict, boundaries: dict, overrid
         "pref": default_pref,
         "c_acc": "unlocated", "c_src": "unlocated",
         "c_note": "座標特定不可(越境除外含む)" if rej else "座標特定不可(OSM未登録)", "rej": rej,
+    }
+
+
+def load_kepco_welcome_zones(use_cache: bool = False) -> dict:
+    """関西電力送配電公式ウェルカムゾーンマップ(js/data.json)を取得・キャッシュ（クロス照合専用・点数非関与）"""
+    cached = None
+    if WELCOME_ZONES_FILE.exists():
+        try:
+            cached = json.loads(WELCOME_ZONES_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            cached = None
+    if use_cache and cached and isinstance(cached.get("zones"), list):
+        return cached
+    try:
+        r = requests.get(KEPCO_WELCOME_ZONE_JSON_URL, timeout=20, headers={"User-Agent": USER_AGENT_PREFIX})
+        r.raise_for_status()
+        raw_wz = r.json()
+        zones = []
+        for it in (raw_wz if isinstance(raw_wz, list) else []):
+            def _parse_m(val, txt):
+                if val is None:
+                    return None, ""
+                try:
+                    iv = int(val)
+                except Exception:
+                    return None, ""
+                if iv >= 99999999:
+                    return None, ""
+                return iv, (str(txt or "").strip() or f"{iv}ヶ月")
+            m66, t66 = _parse_m(it.get("supply_voltage1"), it.get("supply_voltage_text1"))
+            m22, t22 = _parse_m(it.get("supply_voltage2"), it.get("supply_voltage_text2"))
+            m77, t77 = _parse_m(it.get("supply_voltage3"), it.get("supply_voltage_text3"))
+            zid = str(it.get("id") or "").strip()
+            zones.append({
+                "id": zid,
+                "name": str(it.get("location_name") or "").strip(),
+                "address": str(it.get("address") or "").strip(),
+                "area": str(it.get("area") or "").strip(),
+                "lat": round(float(it["lat"]), 6),
+                "lng": round(float(it["lng"]), 6),
+                "leadMonths66kV": m66,
+                "leadText66kV": t66,
+                "leadMonths2233kV": m22,
+                "leadText2233kV": t22,
+                "leadMonths77kV": m77,
+                "leadText77kV": t77,
+                "areaTotalHa": float(it["area_total"]) if it.get("area_total") not in (None, "", 99999999) else None,
+                "detailUrl": f"{KEPCO_WELCOME_ZONE_URL}detail/{zid}.html" if zid else KEPCO_WELCOME_ZONE_URL,
+                "preferentialTitle": str(it.get("preferential_system_ttl") or "").strip(),
+                "preferentialUrl": str(it.get("preferential_system_url") or "").strip(),
+            })
+        doc = {
+            "sourceUrl": KEPCO_WELCOME_ZONE_JSON_URL,
+            "pageUrl": KEPCO_WELCOME_ZONE_URL,
+            "areaMapPdfUrl": KEPCO_WELCOME_ZONE_PDF_URL,
+            "fetchedAt": datetime.now(JST).strftime("%Y-%m-%d %H:%M JST"),
+            "zoneCount": len(zones),
+            "zones": zones,
+        }
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        WELCOME_ZONES_FILE.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        return doc
+    except Exception:
+        if cached and isinstance(cached.get("zones"), list):
+            return cached
+        return {
+            "sourceUrl": KEPCO_WELCOME_ZONE_JSON_URL,
+            "pageUrl": KEPCO_WELCOME_ZONE_URL,
+            "areaMapPdfUrl": KEPCO_WELCOME_ZONE_PDF_URL,
+            "fetchedAt": "",
+            "zoneCount": 0,
+            "zones": [],
+        }
+
+
+def enrich_welcome_zone_refs(items: list, wz_doc: dict, max_km: float = 5.0) -> dict:
+    """各変電所と関電公式ウェルカムゾーン(6.6kV対象)の距離クロス照合（判定・スコアには一切影響させない）"""
+    zones_66 = [z for z in (wz_doc.get("zones") or []) if z.get("leadMonths66kV") is not None]
+    matched_total = matched_pass = matched_tier2 = 0
+    for it in items:
+        it["welcomeZoneRef"] = None
+        if it.get("coordAccuracy") == "unlocated" or not zones_66:
+            continue
+        la, lo = it.get("lat"), it.get("lng")
+        if la is None or lo is None:
+            continue
+        best = None
+        for z in zones_66:
+            dk = haversine_km(float(la), float(lo), float(z["lat"]), float(z["lng"]))
+            if dk <= max_km and (best is None or dk < best[0]):
+                best = (dk, z)
+        if best:
+            dk, z = best
+            it["welcomeZoneRef"] = {
+                "matched": True,
+                "level": "direct" if dk <= 3.0 else "nearby",
+                "zoneId": z["id"],
+                "zoneName": z["name"],
+                "area": z["area"],
+                "address": z["address"],
+                "distKm": round(dk, 2),
+                "leadMonths66kV": z["leadMonths66kV"],
+                "leadText66kV": z["leadText66kV"],
+                "areaTotalHa": z.get("areaTotalHa"),
+                "detailUrl": z.get("detailUrl") or KEPCO_WELCOME_ZONE_URL,
+            }
+            matched_total += 1
+            if it.get("verdict") == "PASS":
+                matched_pass += 1
+            elif it.get("verdictTier") == "unknown_tier2_upstream_ok":
+                matched_tier2 += 1
+    return {
+        "sourceUrl": wz_doc.get("sourceUrl", KEPCO_WELCOME_ZONE_JSON_URL),
+        "pageUrl": wz_doc.get("pageUrl", KEPCO_WELCOME_ZONE_URL),
+        "areaMapPdfUrl": wz_doc.get("areaMapPdfUrl", KEPCO_WELCOME_ZONE_PDF_URL),
+        "fetchedAt": wz_doc.get("fetchedAt", ""),
+        "zoneCount": len(wz_doc.get("zones") or []),
+        "zone66kVCount": len(zones_66),
+        "matchRadiusKm": max_km,
+        "matchedTotal": matched_total,
+        "matchedPass": matched_pass,
+        "matchedTier2": matched_tier2,
+        "zones": wz_doc.get("zones") or [],
     }
 
 
@@ -294,9 +424,13 @@ def build_kepco_records(
         sib_cnt = ugrp["count"] if ugrp else 1
         sib_op = round(ugrp["op_sum"], 1) if ugrp else round(op_cap, 1)
 
-        # 8,760h 厳格潮流評価 ＆ 全階層上流ゲート
+        # 8,760h 厳格潮流評価 ＆ 全階層上流ゲート（ループ迂回・ぎりぎり帯・N-1非必須定格対応）
         flow_eval = evaluate_dist_flow_strict(rec, tp, line_actual_by_no, tr_actual, all_sub_names)
-        upstream = evaluate_upstream_chain(rec, tp, line_actual_by_no, tr_actual)
+        upstream = evaluate_upstream_chain(
+            rec, tp, line_actual_by_no, tr_actual,
+            local_lines=ingested["local_lines"],
+            upper_by_no=ingested["topo"]["upper_by_no"],
+        )
 
         # 上位枠枯渇レース警告（AI Studio 論点6: 上位残余<10MW かつ 兄弟>=5）
         up_min_rem = upstream.get("minRemMW")
@@ -451,6 +585,8 @@ def build_kepco_records(
             # 上流全階層ゲート情報（FCFS統一）
             "upstreamMeasuredCount": upstream["measuredCount"],
             "upstreamCongested": upstream["congested"],
+            "upstreamCongestedLoopOnly": upstream.get("congestedLoopOnly", False),
+            "upstreamAnyLineOverOpCap": upstream.get("anyLineOverOpCap", False),
             "upstreamHasHeadroom": upstream["hasHeadroom"],
             "upstreamSupplyLineN1Ok": upstream["supplyLineN1Ok"],
             "upstreamMaxUtilPct": upstream["maxUtilPct"],
@@ -609,6 +745,10 @@ def main():
 
     _post_muni_downtown_enforce(items, v2_summary)
 
+    # 関電公式ウェルカムゾーンマップ(6.6kV)クロス照合（参考レイヤー・判定/スコア非関与）
+    wz_doc = load_kepco_welcome_zones(use_cache=use_cache)
+    wz_meta = enrich_welcome_zone_refs(items, wz_doc, max_km=5.0)
+
     # 座標未特定変電所のハザード・都計・増強マップは厳格に UNKNOWN（PASS扱いゼロ）
     if HAS_AERIAL_SCREEN and screen_substations is not None and int(os.environ.get("AERIAL_MAX_CALLS", "0") or "0") > 0:
         aerial_summary = screen_substations(items)
@@ -667,6 +807,7 @@ def main():
         "actualFlowStats": stats,
         "actualFlowMeta": ingested["meta"],
         "kepcoBessMapStats": bess_map_stats,
+        "welcomeZoneMeta": wz_meta,
         "aerialScreenStats": aerial_summary,
         "urbanPlanStats": urban_summary,
         "hazardStats": hazard_summary,
@@ -679,7 +820,7 @@ def main():
         w = csv.writer(f)
         w.writerow([
             "変電所No", "府県", "市区町村", "変電所名", "電圧", "厳格判定(v2.0)", "判定詳細区分", "判定理由",
-            "N-1非必須判定", "余力段階", "関電増強マップ", "直下ハザード", "周囲1km浸水率%", "都市計画区分",
+            "N-1非必須判定", "余力段階", "関電増強マップ", "関電ウェルカムゾーン6.6kV(5km圏)", "直下ハザード", "周囲1km浸水率%", "都市計画区分",
             "参考総合BN(PASSのみ)", "参考系統BN(PASSのみ)", "M1", "M2", "M3通信道路", "M4工業平地",
             "年間最大負荷MW", "p99.9負荷MW", "夜間19-23時最大MW", "実績ベース余力MW(先約未反映)", "N-1残MW",
             "発電相殺注意", "都心部地中注意", "バンク数", "運用MW", "N-1実効MW",
@@ -689,11 +830,13 @@ def main():
             hz = x.get("hazard") or {}
             up = x.get("urbanPlan") or {}
             bz = x.get("kepcoBessZone") or {}
+            wzr = x.get("welcomeZoneRef") or {}
+            wz_txt = f"{wzr['zoneName']}({wzr['distKm']}km/6.6kV:{wzr['leadText66kV']})" if wzr.get("matched") else ""
             hz_flag = "NG(直下ハザード)" if hz.get("directHazard") else ("安全" if hz.get("status") == "ok" else (hz.get("status") or ""))
             w.writerow([
                 x["substationNo"], x["pref"], x["municipality"], x["name"], x["voltageClass"],
                 x["verdict"], x["verdictTier"], x["verdictReasonLabel"],
-                x["verdictNoN1"], x["marginBand"], bz.get("shortLabel", ""),
+                x["verdictNoN1"], x["marginBand"], bz.get("shortLabel", ""), wz_txt,
                 hz_flag, hz.get("around1kmFloodPct") if hz.get("around1kmFloodPct") is not None else "",
                 up.get("label") or "",
                 x["bottleneckIndex"] if x["bottleneckIndex"] is not None else "",

@@ -175,6 +175,13 @@ def run_production_json_assertions():
     unk_subs = [s for s in subs if s["verdict"] == "UNKNOWN"]
     fail_subs = [s for s in subs if s["verdict"] == "FAIL"]
 
+    # 2d) Claude v2.0.2 #2: 既にN-1運用容量を超えている77kV 2回線送電線(115本)配下に PASS も Tier2 も出ないこと
+    for s in pass_subs + [x for x in unk_subs if x.get("verdictTier") == "unknown_tier2_upstream_ok"]:
+        assert not s.get("upstreamAnyLineOverOpCap"), f"77kV超過線配下にPASS/Tier2が混入: {s['substationNo']} {s['name']} ({s['verdict']})"
+        for h in (s.get("upstreamHops") or []):
+            if h.get("type") == "line":
+                assert not h.get("lineOverOpCap"), f"超過送電線ホップ配下にPASS/Tier2混入: {s['name']} -> {h['name']}"
+
     assert len(pass_subs) >= 20, f"本物のPASSが過度に消滅している可能性あり: PASS={len(pass_subs)}件"
 
     for s in pass_subs:
@@ -221,6 +228,15 @@ def run_production_json_assertions():
         if s["coordAccuracy"] == "unlocated":
             assert (s.get("hazard") or {}).get("status") != "ok", f"座標未特定でハザードok: {s['name']}"
             assert (s.get("urbanPlan") or {}).get("category") is None, f"座標未特定で都計あり: {s['name']}"
+
+    # 5b) Phase 2 座標確定カバレッジ＆ウェルカムゾーン6.6kVクロス照合スキーマ検証
+    pass_exact_cnt = sum(1 for s in pass_subs if s.get("coordAccuracy") in ("exact_osm", "manual_override"))
+    pass_unloc_cnt = sum(1 for s in pass_subs if s.get("coordAccuracy") == "unlocated")
+    assert pass_exact_cnt >= 38, f"PASSの施設確定座標が38件未満: {pass_exact_cnt}/{len(pass_subs)}"
+    assert pass_unloc_cnt == 0, f"PASSに座標未特定(unlocated)が残存: {pass_unloc_cnt}件"
+    wzm = payload.get("welcomeZoneMeta") or {}
+    assert wzm.get("zoneCount", 0) >= 1, f"関電ウェルカムゾーン(6.6kV)データが未読込: {wzm}"
+    print(f"  -> Phase 2 座標確定={pass_exact_cnt}/{len(pass_subs)}件 (未特定=0) / 関電WZ={wzm.get('zoneCount')}拠点(5km一致:{wzm.get('matchedTotal')}件) ✓")
 
     print(f"  -> 全出荷アサーション PASS ✓ (PASS={len(pass_subs)} / UNKNOWN={len(unk_subs)} / FAIL={len(fail_subs)})")
 
