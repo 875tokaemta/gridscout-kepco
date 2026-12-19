@@ -102,7 +102,11 @@ def evaluate_kepco_verdict(
     p999_mw = float(agg["p999ForwardMW"]) if agg else None
     min_signed = float(agg["minSignedMW"]) if agg else None
     nonzero_ratio = float(agg["nonzeroRatio"]) if agg else None
+    missing_ratio = float(agg.get("missingRatio") or 0.0) if agg else 1.0
+    peak_season_miss_h = int(agg.get("peakSeasonMissingHours") or 0) if agg else 9999
     spike_anom = bool(agg.get("spikeAnomaly")) if agg else False
+    # Claude #3: PASSには「欠測率<=1.0%」かつ「夏冬高負荷期の欠測<=24h」を必須化
+    pass_missing_ok = (missing_ratio <= 0.01) and (peak_season_miss_h <= 24)
 
     # 発電相殺リスク（AI Studio 落とし穴4）: 年間最小が-1.0MW未満、またはCSV予想潮流が負
     gen_offset_warn = (
@@ -201,12 +205,12 @@ def evaluate_kepco_verdict(
 
         # --- Step 3: 直接実測（dedicated_mw / flow_balance）の厳格判定 ---
         if kind in ("dedicated_mw", "flow_balance"):
-            # 異常大（>115%運用容量）は計測異常/未掲載分岐疑いとして UNKNOWN 隔離
-            if eff_peak > op_cap * 1.15:
+            # 異常大（>105%運用容量）は未掲載の特高分岐負荷・計測異常疑いとして FAIL ではなく UNKNOWN 隔離（Claude #1）
+            if eff_peak > op_cap * 1.05:
                 return {
                     "verdict": "UNKNOWN", "tier": "unknown_tier3_unverified",
                     "code": "unk_over_rated_mismatch",
-                    "label": f"計測値が変電所容量を超過({eff_peak:.1f}>{op_cap}MW・分岐疑い)",
+                    "label": f"計測値が変電所容量を超過({eff_peak:.1f}>{op_cap}MW・途中特高分岐/データ異常疑い)",
                     "m2Confidence": "unknown_unverified",
                 }
             # 通常容量・N-1容量チェック（年間最大 p100 基準）
@@ -252,6 +256,14 @@ def evaluate_kepco_verdict(
                     "label": f"変電所N-1余裕狭小(最大+2.1がN-1の90%超: {eff_peak:.1f}/{n1_firm_cap}MW)",
                     "m2Confidence": "fail_capacity",
                 }
+            # Claude #3: PASS前の厳格欠測チェック（欠測>1% または 夏冬欠測>24h は UNKNOWN へ）
+            if not pass_missing_ok:
+                return {
+                    "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok" if upstream.get("hasHeadroom") else "unknown_tier3_unverified",
+                    "code": "unk_pass_missing_strict",
+                    "label": f"欠測基準超過(欠測{missing_ratio*100:.2f}% / 夏冬欠測{peak_season_miss_h}h・PASS不可)",
+                    "m2Confidence": "unknown_tier2" if upstream.get("hasHeadroom") else "unknown_unverified",
+                }
             # 大阪都心コアは PASS にせず UNKNOWN 隔離（Claude 穴9）
             if is_downtown_core:
                 return {
@@ -278,6 +290,13 @@ def evaluate_kepco_verdict(
             normal_ok = (eff_peak + DC_LOAD_MVA) <= (op_cap * 0.75)
             n1_ok = (not require_n1) or ((eff_peak + DC_LOAD_MVA) <= (n1_firm_cap * 0.80))
             if normal_ok and n1_ok:
+                if not pass_missing_ok:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok" if upstream.get("hasHeadroom") else "unknown_tier3_unverified",
+                        "code": "unk_pass_missing_strict",
+                        "label": f"欠測基準超過(欠測{missing_ratio*100:.2f}% / 夏冬欠測{peak_season_miss_h}h・PASS不可)",
+                        "m2Confidence": "unknown_tier2" if upstream.get("hasHeadroom") else "unknown_unverified",
+                    }
                 if is_downtown_core:
                     return {
                         "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok",
@@ -307,6 +326,13 @@ def evaluate_kepco_verdict(
             n1_ok = (not require_n1) or ((worst_upper + DC_LOAD_MVA) <= (n1_firm_cap * 0.80))
             bank_ok = (bank_imbalance_ok is not False)
             if normal_ok and n1_ok and bank_ok:
+                if not pass_missing_ok:
+                    return {
+                        "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok" if upstream.get("hasHeadroom") else "unknown_tier3_unverified",
+                        "code": "unk_pass_missing_strict",
+                        "label": f"欠測基準超過(欠測{missing_ratio*100:.2f}% / 夏冬欠測{peak_season_miss_h}h・PASS不可)",
+                        "m2Confidence": "unknown_tier2" if upstream.get("hasHeadroom") else "unknown_unverified",
+                    }
                 if is_downtown_core:
                     return {
                         "verdict": "UNKNOWN", "tier": "unknown_tier2_upstream_ok",

@@ -23,7 +23,15 @@ KNOWN_8_MUST_NOT_PASS = {
     "堺浜変電所", "木川変電所", "寺方変電所", "藤井寺変電所",
 }
 
-# 自己監査で抽出したv1.0 0MW/極小予備線27件（大阪都心・常時開点など）
+# Claude #10: 必ずPASSになるべきゴールデン正解例（専用線MW実測＋厳格収支計算）
+GOLDEN_MUST_PASS_NOS = {
+    "滋AO",  # 竜王変電所（専用線MW 3B/57MW）
+    "北BW",  # 藤田変電所（専用線MW 2B/38MW）
+    "神DO",  # 岩岡変電所（専用線MW 2B/36MW）
+    "北EX",  # 中本変電所（厳格収支計算PASS）
+    "南R",   # 永和変電所（厳格収支計算PASS）
+    "奈AQ",  # 千代変電所（厳格収支計算PASS）
+}
 V1_ZERO_SUB_NOS = {
     "北R", "北AE", "北AF", "北DG", "北DK", "北DP", "北DV", "北FY",
     "南Q", "南AF", "南AL", "南BS", "京BN", "神BN", "神CA",
@@ -145,7 +153,18 @@ def run_production_json_assertions():
         assert s["verdict"] != "PASS", f"致命的回帰: {nm} が PASS になっている！ ({s['verdictReasonLabel']})"
         print(f"    [OK] {s['substationNo']} {nm}: verdict={s['verdict']} ({s['verdictReasonCode']} / {s['verdictReasonLabel']})")
 
-    # 2) v1.0の0MW/予備線問題群が1件もPASSに混ざっていないこと
+    # 自己監査で抽出したv1.0 0MW/極小予備線27件（大阪都心・常時開点など）
+    V1_ZERO_SUB_NOS_CHECK = V1_ZERO_SUB_NOS
+    # 2b) ゴールデン正解例（必ずPASSであること・Claude #10）
+    for sno in sorted(GOLDEN_MUST_PASS_NOS):
+        s = by_no.get(sno)
+        assert s is not None, f"ゴールデン変電所が見つからない: {sno}"
+        assert s["verdict"] == "PASS", f"ゴールデン正解例がPASSから消滅！ {sno} {s['name']}: {s['verdict']} ({s['verdictReasonLabel']})"
+
+    # 2c) FAIL根拠チェック: 上限値(shared_inflow_sum/parent_tr_upper)を根拠に個別変電所容量FAILにしていないこと（Claude #1）
+    for s in [x for x in subs if x["verdict"] == "FAIL"]:
+        if s["verdictReasonCode"] in ("fail_sub_capacity_exceed", "fail_sub_n1_insufficient", "fail_sub_n1_tight", "fail_sub_high_util"):
+            assert s["flowEvalKind"] in ("dedicated_mw", "flow_balance"), f"上限値から個別変電所FAILを生成した: {s['name']} kind={s['flowEvalKind']}"
     for sno in sorted(V1_ZERO_SUB_NOS):
         s = by_no.get(sno)
         if s:
@@ -180,6 +199,11 @@ def run_production_json_assertions():
         # MVA列は pass_dedicated_mw / pass_flow_balance に混入禁止
         if s["isCurrentMva"]:
             assert s["verdictTier"] in ("pass_mva_upper_bound", "pass_upper_bounded"), f"MVA列が専用線MWに混入: {s['name']}"
+        # 欠測率 <= 1.0% かつ 夏冬高負荷期欠測 <= 24h（Claude #3）
+        assert (s.get("missingRatio") or 0.0) <= 0.01, f"PASSに欠測>1%混入: {s['name']} mr={s.get('missingRatio')}"
+        assert (s.get("peakSeasonMissingHours") or 0) <= 24, f"PASSに夏冬欠測>24h混入: {s['name']}"
+        # 瞬間スパイクでp100を捨ててPASSにしていないこと（Claude #4）
+        assert not s.get("spikeSuspected"), f"スパイク疑いがPASSに混入: {s['name']}"
         # 発電空ボーナス=0（FCFS＆発電空非混入）
         md1 = (s.get("moduleDetails") or {}).get("m1") or {}
         md2 = (s.get("moduleDetails") or {}).get("m2") or {}

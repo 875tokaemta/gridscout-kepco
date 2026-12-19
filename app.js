@@ -1069,7 +1069,14 @@ function executeSearch(user = false) {
   const indCnt = matched.filter(x => x.urbanPlan?.zoning?.hasIndustrialNearby).length;
   const hzExcludedTxt = q.excludeDirectHazard ? '🌊直下ハザード自動除外ON' : '⚠直下ハザード含む';
   const bandLbl = q.tokyoBands.size === 4 ? '全域' : TOKYO_BAND_DEFS.filter(d => q.tokyoBands.has(d.key)).map(d => d.label).join('＋');
-  document.getElementById('search-summary-status').innerHTML = `全${substations.length}件中 <span class="text-emerald-700 font-extrabold text-sm">${matched.length}件ヒット</span>（🟢PASS:<b>${passCnt}</b> ｜ 🟡上位通過:<b>${unk2Cnt}</b> ｜ ${hzExcludedTxt} ｜ 🏯${esc(bandLbl)} ｜ 🟩非線引き:<b>${nlCnt}</b> ｜ 🏭工業圏:<b>${indCnt}</b>）`;
+  const totalPassAll = substations.filter(x => getVerdictInfo(x).isPass).length;
+  const hiddenPassCnt = Math.max(0, totalPassAll - passCnt);
+  const hiddenPassGreen = q.excludeBessDelay ? substations.filter(x => getVerdictInfo(x).isPass && x.kepcoBessZone?.status === 'delayed_connection').length : 0;
+  const hiddenPassUnloc = q.coordAcc === 'exact_only' ? substations.filter(x => getVerdictInfo(x).isPass && !x.infraEvaluated).length : 0;
+  const hiddenPassHtml = hiddenPassCnt > 0
+    ? ` ｜ <span class="text-amber-700 font-extrabold" title="緑マップ除外・座標未確定・ハザード・距離圏等のフィルタにより現在の画面から隠れているPASS件数">⚠除外中のPASS:<b>${hiddenPassCnt}</b>件${hiddenPassGreen > 0 || hiddenPassUnloc > 0 ? `(うち緑マップ:${hiddenPassGreen}･位置未確定:${hiddenPassUnloc})` : ''}</span>`
+    : '';
+  document.getElementById('search-summary-status').innerHTML = `全${substations.length}件中 <span class="text-emerald-700 font-extrabold text-sm">${matched.length}件ヒット</span>（🟢PASS:<b>${passCnt}</b>${hiddenPassHtml} ｜ 🟡上位通過:<b>${unk2Cnt}</b> ｜ ${hzExcludedTxt} ｜ 🏯${esc(bandLbl)} ｜ 🟩非線引き:<b>${nlCnt}</b> ｜ 🏭工業圏:<b>${indCnt}</b>）`;
   document.getElementById('map-hit-badge').textContent = `${matched.length}件`;
   document.getElementById('ranking-subtitle').textContent = `条件一致 ${matched.length}件中 上位${Math.min(120, matched.length)}件を表示（PASS→上位通過順）`;
   renderMapMarkers(); renderRankingList(); renderQuickInspectDock();
@@ -1702,7 +1709,7 @@ function renderRankingList() {
           ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200 font-mono font-bold">実績ベース余力(先約未反映):${vi.marginText}${n1i.val != null ? ` / N-1残:${n1i.val}MW` : ''} / 最大:${it.actualPeakForwardMW ?? '-'}MW</span>`
           : `<span class="px-1.5 py-0.5 rounded bg-slate-50 text-slate-700 border border-slate-300 font-mono font-bold">実績ベース余力:${esc(vi.marginText)}${upSlotsTxt ? ` / ${esc(upSlotsTxt)}` : ''}</span>`}
         ${it.genOffsetWarning ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-400 font-bold" title="配下に発電設備があり昼間需要が相殺されている可能性">⚠発電相殺注意${it.actualNightMax19to23MW != null ? `(夜${it.actualNightMax19to23MW}MW)` : ''}</span>` : ''}
-        ${it.isDowntownUnderground ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-950 border border-purple-400 font-bold" title="都心部地中配電エリア：無償こう長150m（超過26,840円/m）・6.6kV出口管路制約注意">🏙都心･地中配電(無償150m)</span>` : ''}
+        ${it.isDowntownUnderground ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-950 border border-purple-400 font-bold" title="都心部地中配電エリア：無償こう長目安150m（超過目安26,840円/m・2026年12月託送約款確認・要最新確認）">🏙都心･地中配電(目安150m)</span>` : ''}
         ${it.upstreamRaceWarning ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-400 font-bold">⚠上位枠枯渇レース(残${it.upstreamRemainingSlots}枠/兄弟${sib})</span>` : (sib >= 5 ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 font-bold">上位兄弟${sib}件${upSlotsTxt ? '･' + upSlotsTxt : ''}</span>` : '')}
         ${it.bankImbalanceOk === false ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-400 font-bold">⚠バンク偏り注意</span>` : ''}
         ${it.verdictReasonCode === 'unk_spike_check' ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-400 font-bold">⚠瞬間スパイク要確認</span>` : ''}

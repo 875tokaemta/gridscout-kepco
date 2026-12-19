@@ -232,7 +232,7 @@ def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys
     fwd, rev, ev, night_19_23, summer, winter = [], [], [], [], [], []
     m_fwd, m_rev, m_sum, m_cnt = [0.0] * 12, [0.0] * 12, [0.0] * 12, [0] * 12
     sum_day_max = win_night_max = sh_rev_max = out_max = 0.0
-    sh_rev_hrs = out_cnt = nan_cnt = nonzero_cnt = 0
+    sh_rev_hrs = out_cnt = nan_cnt = nonzero_cnt = peak_season_nan_cnt = 0
     min_signed = None
     clean = array("f")
     total_cnt = len(signed_vals)
@@ -241,6 +241,8 @@ def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys
         raw_v = signed_vals[i]
         if math.isnan(raw_v):
             nan_cnt += 1
+            if months[i] in (7, 8, 9, 12, 1, 2):
+                peak_season_nan_cnt += 1
             continue
         m, h, v = months[i], hours[i], float(raw_v) * scale
         av = abs(v)
@@ -314,6 +316,7 @@ def aggregate_signed_hourly(months, hours, signed_vals, scale: float = 1.0, phys
         "totalRawHours": total_cnt,
         "missingHours": nan_cnt,
         "missingRatio": missing_ratio,
+        "peakSeasonMissingHours": peak_season_nan_cnt,
         "nonzeroRatio": nonzero_ratio,
         "zeroStuckRatio": round(1.0 - nonzero_ratio, 4),
         "outlierCount": out_cnt,
